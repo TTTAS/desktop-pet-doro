@@ -44,6 +44,7 @@ class ChatUIHelper:
         bubble_controller: BubbleController,
         on_interaction=None,
         on_history_expanded=None,
+        memory=None,
     ) -> None:
         self.window = window
         self._core_manager = core_manager
@@ -56,6 +57,7 @@ class ChatUIHelper:
         self._on_interaction = on_interaction or (lambda: None)
         # Told when the chat history opens/closes (the speech bubble hides meanwhile).
         self._on_history_expanded = on_history_expanded or (lambda _expanded: None)
+        self._memory = memory
 
     @property
     def _chat(self):
@@ -122,6 +124,14 @@ class ChatUIHelper:
             self._bubble_controller.clear_text()
             if self._chat_dialog is not None:
                 self._chat_dialog.clear_history()
+
+    def show_memory_dialog(self) -> None:
+        """View, edit or wipe what Doro remembers (local files only)."""
+        if self._memory is None:
+            return
+        from ..dialogs.memory_dialog import MemoryDialog
+
+        MemoryDialog(self._memory, self._core_manager.config_manager, parent=self.window).exec()
 
     def edit_chat_prompt(self) -> None:
         """Edit the chat system prompt."""

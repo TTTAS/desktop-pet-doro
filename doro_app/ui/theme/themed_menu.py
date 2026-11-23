@@ -56,6 +56,7 @@ class MenuCallbacks:
     clear_rest_point: Callable[[], None] = lambda: None
     show_companion_settings: Callable[[], None] = lambda: None
     show_asset_factory: Callable[[], None] = lambda: None
+    show_memory: Callable[[], None] = lambda: None
 
 
 class DoroMenu(QtWidgets.QMenu):
@@ -401,6 +402,8 @@ def build_context_menu_content(
 
     edit_prompt_action = chat_menu.addAction("Edit persona")
     edit_prompt_action.triggered.connect(callbacks.edit_chat_prompt)
+
+    chat_menu.addAction("記憶…").triggered.connect(callbacks.show_memory)
 
     clear_history_action = chat_menu.addAction("Clear conversation history")
     clear_history_action.setEnabled(snapshot.has_chat_history)

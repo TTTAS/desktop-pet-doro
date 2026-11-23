@@ -66,6 +66,27 @@
     "purpose": "HTTP 呼叫、人設＋任務說明＋回覆格式組合、JSON schema／文字模式偵測、驗證重問與繁體轉換。"
   },
   {
+    "id": "memory",
+    "name": "長期記憶",
+    "aliases": [
+      "記憶",
+      "memory",
+      "記得"
+    ],
+    "scope": [
+      "doro_app/core/memory/**/*.py"
+    ],
+    "entries": [
+      "doro_app/core/memory/store.py"
+    ],
+    "tests": [
+      "tests/core/memory",
+      "tests/core/chat/test_chat_memory.py",
+      "tests/ui/dialogs/test_memory_dialog.py"
+    ],
+    "purpose": "本機 ~/.doro/memory 的記得的事與每日紀錄；只有使用者直接聊天會讀寫（remember／forget 欄位），網頁回答與自動台詞不寫；右鍵「記憶…」檢視、編輯、全部忘記或關閉。"
+  },
+  {
     "id": "web",
     "name": "指令上網",
     "aliases": [

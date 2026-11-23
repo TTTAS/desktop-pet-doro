@@ -20,6 +20,7 @@ from .core.chat.orchestrator import ChatOrchestrator
 from .core.companion import CompanionController
 from .core.core_manager import CoreManager
 from .core.idle_behavior_manager import IdleBehaviorManager
+from .core.memory import MemoryStore
 from .core.movement.manager import MovementManager
 from .core.state import StateService
 from .core.state.transition_player import TransitionPlayer
@@ -131,6 +132,9 @@ class DoroApp:
         # Phase 4: Create ChatController (needs StateController + MovementManager)
         # ═════════════════════════════════════════════════════════════
 
+        self._memory = MemoryStore(
+            deps.memory_dir, enabled=lambda: self._config_manager.chat.memory_enabled
+        )
         self._chat_controller = ChatController(
             self._prompt_file_path,
             state_service=self._state_service,
@@ -139,6 +143,7 @@ class DoroApp:
             config_manager=self._config_manager,
             doro_state_provider=lambda: self._build_doro_state_text(),
             a11y_tree_provider=lambda: self._a11y.read_foreground_tree() if self._a11y else "",
+            memory=self._memory,
         )
         # ─── Automation (Phase 1c) ───────────────────────────────
         # Optional: only constructed if mouse_enabled is True or the env var
@@ -408,6 +413,7 @@ class DoroApp:
             bubble_controller=self._bubble_controller,
             on_interaction=self._interrupt_background_companionship,
             on_history_expanded=self._speech_bubble.set_suppressed,
+            memory=self._memory,
         )
         self._chat_ui = chat_ui
         self._chat_controller.request_failed.connect(chat_ui.request_failed)

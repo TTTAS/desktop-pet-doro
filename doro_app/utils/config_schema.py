@@ -77,6 +77,9 @@ class ChatConfig:
     # 結構化回覆模式（auto / json_schema / text）
     structured_mode: str = DEFAULT_CHAT_STRUCTURED_MODE
 
+    # 跨次啟動的本機記憶（~/.doro/memory）
+    memory_enabled: bool = True
+
     def __post_init__(self):
         """Validate configuration values."""
         # Validate timeout

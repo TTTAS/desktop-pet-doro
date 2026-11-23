@@ -127,6 +127,7 @@ class ContextMenuController:
             clear_rest_point=self._companion.clear_rest_point if self._companion else lambda: None,
             show_companion_settings=self._show_companion_settings,
             show_asset_factory=self._dialog_manager.show_asset_factory,
+            show_memory=self._chat_ui.show_memory_dialog,
         )
 
     def _select_state(self, key: str) -> None:

@@ -261,6 +261,7 @@ class ConfigManager:
             "stop_tokens": kwargs.get("stop_tokens", current.stop_tokens),
             "max_stop_tokens": kwargs.get("max_stop_tokens", current.max_stop_tokens),
             "structured_mode": kwargs.get("structured_mode", current.structured_mode),
+            "memory_enabled": bool(kwargs.get("memory_enabled", current.memory_enabled)),
         }
 
         # Validation happens in ChatConfig.__post_init__
@@ -418,6 +419,7 @@ class ConfigManager:
                 structured_mode=_safe_str(
                     self._settings.value("chat/structured_mode"), DEFAULT_CHAT_STRUCTURED_MODE
                 ),
+                memory_enabled=_safe_bool(self._settings.value("chat/memory_enabled"), True),
             )
             self._config.chat = chat_config
         except ValueError as e:
@@ -558,6 +560,7 @@ class ConfigManager:
         self._settings.setValue("chat/stop_tokens", chat.stop_tokens)
         self._settings.setValue("chat/max_stop_tokens", chat.max_stop_tokens)
         self._settings.setValue("chat/structured_mode", chat.structured_mode)
+        self._settings.setValue("chat/memory_enabled", chat.memory_enabled)
 
         # Save UI config
         ui = self._config.ui

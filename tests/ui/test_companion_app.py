@@ -46,6 +46,7 @@ def test_quiet_menu_gates_background_but_keeps_explicit_interaction(
         default_idle_gif=default_gif,
         prompt_file_path=tmp_path / "prompt.txt",
         click_actions_path=tmp_path / "click.txt",
+        memory_dir=tmp_path / "memory",
     )
     app = DoroApp(deps=deps)
     qtbot.addWidget(app.window)

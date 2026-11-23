@@ -15,10 +15,17 @@ from ...utils.config_manager import ConfigManager
 from ...utils.logger import get_logger
 from ..llm import LlmTarget, ask_structured, compose_system
 from ..llm.transport import resolve_chat_endpoint
-from .chat_reply import CHAT_TASK, WEB_ANSWER_TASK, chat_reply_model, web_answer_model
+from .chat_reply import (
+    CHAT_TASK,
+    MEMORY_TASK,
+    WEB_ANSWER_TASK,
+    chat_reply_model,
+    web_answer_model,
+)
 from .settings import ChatSettings
 
 if TYPE_CHECKING:
+    from ..memory import MemoryStore
     from ..state import StateService
 
 logger = get_logger(__name__)
@@ -85,6 +92,7 @@ class ChatController(QtCore.QObject):
         config_manager: ConfigManager,
         doro_state_provider: TextProvider | None = None,
         a11y_tree_provider: TextProvider | None = None,
+        memory: MemoryStore | None = None,
         parent: QtCore.QObject | None = None,
     ):
         super().__init__(parent)
@@ -98,6 +106,8 @@ class ChatController(QtCore.QObject):
         self._movement_hint_provider = movement_hint_provider
         self._doro_state_provider: TextProvider = doro_state_provider or (lambda: "")
         self._a11y_tree_provider: TextProvider = a11y_tree_provider or (lambda: "")
+        # Long-term memory; only direct user chat reads it with remember/forget.
+        self._memory = memory
 
         # User-configurable settings live in their own module (backlog #5).
         self._settings = ChatSettings(
@@ -118,6 +128,7 @@ class ChatController(QtCore.QObject):
         self._inflight = False
         self._last_user_message = ""
         self._request_is_auto = False
+        self._request_uses_memory = False
 
         logger.info(
             f"ChatController initialized: server={self._settings.server_url}, "
@@ -173,7 +184,12 @@ class ChatController(QtCore.QObject):
 
         logger.debug("Building chat request")
         # max_tokens 覆寫：讀網頁的正式答覆需要比寵物一句話更多字數，避免講到一半被砍。
-        ask = self._build_request(cleaned, max_tokens_override=max_tokens, web_answer=web_answer)
+        ask = self._build_request(
+            cleaned,
+            max_tokens_override=max_tokens,
+            web_answer=web_answer,
+            memory=self._memory_for(is_auto=is_auto, web_answer=web_answer),
+        )
 
         self._current_request_id = QtCore.QUuid.createUuid().toString()
 
@@ -197,6 +213,7 @@ class ChatController(QtCore.QObject):
         self._inflight = True
         self._last_user_message = cleaned
         self._request_is_auto = is_auto
+        self._request_uses_memory = self._memory_for(is_auto=is_auto, web_answer=web_answer)
 
         logger.info(f"Starting chat request (auto={is_auto}, web_answer={web_answer})")
         self.request_started.emit(cleaned, is_auto)
@@ -243,6 +260,8 @@ class ChatController(QtCore.QObject):
             {"role": "assistant", "content": json.dumps(reply.model_dump(), ensure_ascii=False)}
         )
         self._trim_history()
+        if self._request_uses_memory:
+            self._update_memory(reply)
 
         was_auto = self._request_is_auto
         self._reset_worker_state()
@@ -300,8 +319,22 @@ class ChatController(QtCore.QObject):
         self._inflight = False
         self._last_user_message = ""
         self._request_is_auto = False
+        self._request_uses_memory = False
         self._current_request_id = None
         self._current_worker = None
+
+    # ------------------------------------------------------------------ Memory
+
+    def _memory_for(self, *, is_auto: bool, web_answer: bool) -> bool:
+        """Memory is read and written only for the user's own chat messages."""
+        return self._memory is not None and self._memory.enabled and not is_auto and not web_answer
+
+    def _update_memory(self, reply) -> None:
+        try:
+            self._memory.log_exchange(self._last_user_message, getattr(reply, "line", ""))
+            self._memory.remember(getattr(reply, "remember", []), getattr(reply, "forget", []))
+        except Exception as exc:  # memory must never break chat
+            logger.warning(f"Memory update failed: {exc}")
 
     # ------------------------------------------------------------------ Payload helpers
 
@@ -311,6 +344,7 @@ class ChatController(QtCore.QObject):
         *,
         max_tokens_override: int | None = None,
         web_answer: bool = False,
+        memory: bool = False,
     ) -> Callable[[], tuple]:
         """Freeze everything on the GUI thread; the returned closure only does I/O."""
         max_tokens = self._settings.max_tokens
@@ -324,8 +358,8 @@ class ChatController(QtCore.QObject):
             reply_model = web_answer_model(state_keys)
             system = compose_system(self._settings.system_prompt, WEB_ANSWER_TASK, reply_model)
         else:
-            reply_model = chat_reply_model(state_keys)
-            system = self._compose_system_prompt(reply_model)
+            reply_model = chat_reply_model(state_keys, memory=memory)
+            system = self._compose_system_prompt(reply_model, memory=memory)
 
         stop_tokens = self._settings.stop_tokens
         max_stop_tokens = self._settings.max_stop_tokens
@@ -348,17 +382,21 @@ class ChatController(QtCore.QObject):
 
         return ask
 
-    def _compose_system_prompt(self, reply_model=None) -> str:
+    def _compose_system_prompt(self, reply_model=None, *, memory: bool = False) -> str:
         """人設（使用者可改）＋ 聊天任務說明與當下情境 ＋ 回覆格式（程式負責）。"""
         if reply_model is None:
-            reply_model = chat_reply_model(self._visible_state_keys())
+            reply_model = chat_reply_model(self._visible_state_keys(), memory=memory)
         task = CHAT_TASK.strip()
-        for provider in (
+        providers = [
             self._state_text_provider,
             self._movement_hint_provider,
             self._doro_state_provider,
             self._a11y_tree_provider,
-        ):
+        ]
+        if memory:
+            task = f"{task}\n\n{MEMORY_TASK.strip()}"
+            providers.append(self._memory.prompt_block)
+        for provider in providers:
             block = self._safe_call_provider(provider)
             if block:
                 task = f"{task}\n\n{block}"

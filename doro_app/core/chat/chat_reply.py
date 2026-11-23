@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, create_model, field_validator, model_validator
 
 from ..llm import character_reply_model
 
@@ -68,9 +68,35 @@ class ChatTool(BaseModel):
         return self
 
 
-def chat_reply_model(state_keys: list[str]) -> type[BaseModel]:
-    return character_reply_model(
+def _fact_list(cls, value):
+    """Lenient: anything that is not a list of strings becomes no change."""
+    if not isinstance(value, list):
+        return []
+    return [str(v).strip() for v in value if isinstance(v, str) and v.strip()][:5]
+
+
+def chat_reply_model(state_keys: list[str], *, memory: bool = False) -> type[BaseModel]:
+    base = character_reply_model(
         state_keys, move_model=ChatMove, tool_model=ChatTool, name="ChatReply"
+    )
+    if not memory:
+        return base
+    # 記憶只開給使用者直接聊天：讀網頁、存在感等回覆沒有這兩個欄位。
+    return create_model(
+        "ChatReplyWithMemory",
+        __base__=base,
+        __validators__={
+            "_remember": field_validator("remember", mode="before")(_fact_list),
+            "_forget": field_validator("forget", mode="before")(_fact_list),
+        },
+        remember=(
+            list[str],
+            Field(default_factory=list, description="這輪值得長期記住的使用者小事；沒有就空陣列"),
+        ),
+        forget=(
+            list[str],
+            Field(default_factory=list, description="使用者要 doro 忘掉的已記事項；沒有就空陣列"),
+        ),
     )
 
 
@@ -93,6 +119,14 @@ CHAT_TASK = """\
 - login：使用者想自己登入某個網站時用，url 給該站首頁（例如蝦皮＝https://shopee.tw）。doro 只把站開著讓使用者本人登入，不會亂動。
 - verify：是唯讀搜尋入口，名稱不代表一定要查證。先分清「探索／推薦」「查資料」「查證真偽」，query 保留目的、主題與限制再寫具體搜尋方向（例：「探索推薦：尋找有趣的互動網站，挑幾個值得體驗的候選並說明特色」）。line 說「找找看／挑幾個」，不要把找東西說成「查證」。只有缺少會明顯影響結果的資訊時才問一個簡短問題；一般聊天、腦力激盪或不需即時資料的問題直接回答。
 - 不能捏造搜尋結果，也不能宣稱已完成還沒執行的工作。
+"""
+
+MEMORY_TASK = """\
+【記憶（remember／forget）】
+- 使用者透露關於自己、之後還用得到的事（名字或暱稱、喜好與討厭的東西、重要日子、正在忙的事、身體狀況）時，用一句短短的第三人稱記下，例如「使用者叫小安」「使用者怕辣」。
+- 已經在 [Doro 記得的事] 裡的不要重複記；一般閒聊、玩笑、doro 自己的話都不要記。
+- 使用者說要忘掉某件事，或某件事已經不對了，就把那條原文放進 forget（必要時再 remember 新的）。
+- 不要記密碼、帳號、卡號、地址等敏感資料。
 """
 
 WEB_ANSWER_TASK = (

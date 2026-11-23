@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .core.action import ActionRepository, ActionService
+from .core.memory.store import DEFAULT_MEMORY_DIR
 from .core.movement.repository import MovementRepository
 from .core.state import (
     GifRepository,
@@ -42,6 +43,7 @@ class BootstrappedDependencies:
     default_idle_gif: Path
     prompt_file_path: Path
     click_actions_path: Path
+    memory_dir: Path = DEFAULT_MEMORY_DIR
 
 
 def _ensure_directory(path: Path) -> None:
