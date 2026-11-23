@@ -57,10 +57,10 @@ Left in place. See previous status note.
 Spine not on the roadmap). **WebP / APNG are not a second renderer** — they share
 the QMovie path with GIF via `ANIMATED_EXTENSIONS`.
 
-**Status:** collapse is approved but **deferred** so PR A stays a collection-only
-diff. Next small commit on this branch should flatten `SpriteController`
-(`_renderers`, `switch_renderer`, `tick`) down to one `GifSpriteRenderer`,
-keeping `.gif` / `.apng` / `.webp` loading unchanged.
+**Status:** ✅ DONE (2026-11-23). `SpriteController` no longer has
+`_renderers` / `register_renderer` / `switch_renderer` / `renderer_type` / `tick`;
+it drives the one `GifSpriteRenderer`. `.gif` / `.apng` / `.webp` loading is
+unchanged. The `SpriteRenderer` protocol stays as the window/menu-facing type.
 
 ---
 

@@ -244,10 +244,6 @@ class DoroWindow(QtWidgets.QWidget):
         # Signal business layer to process movement
         self.tick_requested.emit(dt)
 
-        # Advance the active sprite renderer (per-frame hook for time-driven renderers)
-        if self._sprite_controller:
-            self._sprite_controller.tick(dt)
-
         # Use ViewModel for animation time
         self._view_model.tick(dt)
         if self._config_manager is None or self._config_manager.ui.companion_effects:

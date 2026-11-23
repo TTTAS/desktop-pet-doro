@@ -20,10 +20,10 @@ logger = get_logger(__name__)
 
 class SpriteController(QtCore.QObject):
     """
-    Manages sprite loading and the active SpriteRenderer.
+    Manages sprite loading for the single GifSpriteRenderer.
 
-    Currently supports GIF sprites via GifSpriteRenderer.
-    Future: Spine sprites via SpineSpriteRenderer.
+    GIF, APNG and WebP all go through the same QMovie path; there is no
+    second renderer (Live2D was removed, Spine is not planned).
     """
 
     # Signals
@@ -37,10 +37,6 @@ class SpriteController(QtCore.QObject):
         self._view_model = view_model
         self._gif_player = GifPlayer()
         self._gif_renderer = GifSpriteRenderer(view_model)
-        self._renderers: dict[str, SpriteRenderer] = {
-            "gif": self._gif_renderer,
-        }
-        self._renderer: SpriteRenderer = self._gif_renderer
         self._current_movie: QtGui.QMovie | None = None
         self._drag_movie: QtGui.QMovie | None = None
         self._pet_click_movie: QtGui.QMovie | None = None
@@ -51,38 +47,8 @@ class SpriteController(QtCore.QObject):
 
     @property
     def renderer(self) -> SpriteRenderer:
-        """The active sprite renderer."""
-        return self._renderer
-
-    @property
-    def renderer_type(self) -> str:
-        """Shortcut — returns the active renderer's type identifier."""
-        return self._renderer.renderer_type
-
-    def register_renderer(self, renderer: SpriteRenderer) -> None:
-        """Register an additional renderer (e.g. a future SpineSpriteRenderer)."""
-        self._renderers[renderer.renderer_type] = renderer
-
-    def switch_renderer(self, renderer_type: str) -> None:
-        """Switch the active renderer by type identifier.
-
-        Raises ``ValueError`` if *renderer_type* has not been registered.
-        """
-        if renderer_type not in self._renderers:
-            available = ", ".join(sorted(self._renderers))
-            raise ValueError(f"Unknown renderer type {renderer_type!r}. " f"Available: {available}")
-        if self._renderer.renderer_type == renderer_type:
-            return
-        # Clean up outgoing GIF movie signals to prevent phantom repaints
-        if self._renderer.renderer_type == "gif" and self._current_movie:
-            try:
-                self._current_movie.frameChanged.disconnect(self._on_frame_changed)
-            except (TypeError, RuntimeError):
-                pass
-        self._renderer = self._renderers[renderer_type]
-        logger.info(f"Switched renderer to {renderer_type!r}")
-        self.sprite_renderer_changed.emit()
-        self.repaint_requested.emit()
+        """The sprite renderer."""
+        return self._gif_renderer
 
     @property
     def gif_player(self) -> GifPlayer:
@@ -90,22 +56,15 @@ class SpriteController(QtCore.QObject):
         return self._gif_player
 
     def dispose_all(self) -> None:
-        """Release resources for ALL renderers (call on application exit)."""
+        """Release sprite resources (call on application exit)."""
         self.end_drag_animation()
         self.end_pet_click_animation()
-        for r in self._renderers.values():
-            if hasattr(r, "dispose"):
-                try:
-                    r.dispose()
-                except Exception:
-                    logger.warning("Error disposing renderer %s", r.renderer_type, exc_info=True)
 
     def load_sprite(self, path: str | Path | None) -> bool:
         """
         Load a sprite from *path*.
 
-        Currently only GIF files are supported.  The method resolves the
-        file type and delegates to the appropriate renderer.
+        GIF, APNG and WebP are all loaded as a QMovie.
         """
         if not path:
             self._clear()
@@ -200,17 +159,6 @@ class SpriteController(QtCore.QObject):
 
     # ── Private helpers ────────────────────────────────────────
 
-    def tick(self, dt: float) -> None:
-        """Advance the active renderer by *dt* seconds.
-
-        Generic per-frame hook for time-based renderers. GIF playback is
-        driven by QMovie and needs no manual advance, so this is a no-op for
-        it; kept as a seam for future time-driven renderers.
-        """
-        update = getattr(self._renderer, "update", None)
-        if callable(update):
-            update(dt)
-
     def _load_gif(self, path: Path) -> bool:
         try:
             movie = self._gif_player.load(str(path))
@@ -230,8 +178,6 @@ class SpriteController(QtCore.QObject):
             self._current_movie = movie
             movie.frameChanged.connect(self._on_frame_changed)
 
-            # Ensure GIF renderer is active + update size
-            self.switch_renderer("gif")
             self._gif_renderer.set_movie(movie)
 
             frame_rect = movie.frameRect()

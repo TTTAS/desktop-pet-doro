@@ -11,9 +11,9 @@ class SpriteRenderer(Protocol):
     """
     Abstract interface for rendering a character sprite.
 
-    Implementations:
-    - GifSpriteRenderer: QMovie-based GIF playback + fallback vector sprite
-    - (future) SpineSpriteRenderer: spine-c CFFI + QPainter blit
+    The only implementation is GifSpriteRenderer (QMovie-based GIF/APNG/WebP
+    playback + fallback vector sprite); the protocol keeps window and menu code
+    independent of QMovie details.
     """
 
     @property
