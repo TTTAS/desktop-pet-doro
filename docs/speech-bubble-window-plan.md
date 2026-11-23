@@ -1,6 +1,13 @@
 # 對話泡泡拆成獨立視窗（計畫）
 
-狀態：2026-10-16 設計已與使用者逐項確認（見「已確認的決定」），待既有分支工作合併後實作。
+狀態：2026-10-16 設計已與使用者逐項確認（見「已確認的決定」）。
+2026-11-23 已實作（步驟 1–4 完成，自動測試通過）；**待步驟 5 Windows 實機驗收**。
+
+實作對照：`ui/components/speech_bubble_window.py`（`measure_bubble`、`bubble_geometry`、
+`SpeechBubbleWindow`）；`DoroWindow.sprite_geometry_changed`；接線在 `app.py`，聊天紀錄
+展開／收合經 `ChatUIHelper(on_history_expanded=...)`。與計畫的小差異：泡泡繪製從
+`RenderingEngine.render_text_panel` 搬到 `speech_bubble_window.paint_bubble`（外觀相同），
+`RenderingEngine` 只剩角色置中；泡泡與頭頂間距為 8 px。
 
 ## 問題
 
