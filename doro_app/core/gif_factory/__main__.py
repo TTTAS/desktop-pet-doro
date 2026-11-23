@@ -22,7 +22,13 @@ from pathlib import Path
 
 from doro_app.core.gif_factory.frames import extract_frames, flip_frames
 from doro_app.core.gif_factory.matting import MattingOptions, remove_background
-from doro_app.core.gif_factory.output import DoroLayout, DoroSpec, apply_doro_layout, save_image
+from doro_app.core.gif_factory.output import (
+    POSE_BODY_HEIGHTS,
+    DoroLayout,
+    DoroSpec,
+    apply_doro_layout,
+    save_image,
+)
 from doro_app.core.gif_factory.pipeline import (
     doro_layout_for_frame,
     process_video,
@@ -82,6 +88,13 @@ def main(argv: list[str] | None = None) -> int:
         help=f"搭配 --doro:角色本體高度(預設 {DoroSpec.body_height},坐姿/趴姿可調低)",
     )
     parser.add_argument(
+        "--pose",
+        choices=sorted(POSE_BODY_HEIGHTS),
+        help="搭配 --doro:用姿勢的建議身高("
+        + "、".join(f"{k} {v}" for k, v in POSE_BODY_HEIGHTS.items())
+        + "),會覆蓋 --body-height",
+    )
+    parser.add_argument(
         "--flip-h",
         action="store_true",
         help="去背前先左右翻轉(角色面向另一邊時)",
@@ -104,7 +117,8 @@ def main(argv: list[str] | None = None) -> int:
     doro = None
     if args.doro:
         try:
-            doro = DoroSpec(body_height=args.body_height)
+            height = POSE_BODY_HEIGHTS[args.pose] if args.pose else args.body_height
+            doro = DoroSpec(body_height=height)
         except ValueError as err:
             parser.error(str(err))
     options = MattingOptions(mode="none") if args.no_matting else None

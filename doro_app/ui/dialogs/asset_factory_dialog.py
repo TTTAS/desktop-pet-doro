@@ -16,7 +16,14 @@ from ...core.gif_factory.frames import (
     is_animated_image,
 )
 from ...core.gif_factory.matting import MattingOptions, remove_background
-from ...core.gif_factory.output import DoroSpec, apply_doro_layout, body_bounds, save_image
+from ...core.gif_factory.output import (
+    POSE_BODY_HEIGHTS,
+    DoroSpec,
+    apply_doro_layout,
+    body_bounds,
+    pose_for_height,
+    save_image,
+)
 from ...core.gif_factory.pipeline import (
     available_output_path,
     check_cancelled,
@@ -220,10 +227,19 @@ class AssetFactoryDialog(FramelessDialog):
             self.body_height.setValue(int(config.get("doro_body_height", DoroSpec.body_height)))
         except (ValueError, TypeError):
             self.body_height.setValue(DoroSpec.body_height)
-        self.body_height.valueChanged.connect(self._schedule_preview)
+        self.body_height.valueChanged.connect(self._body_height_changed)
+        # 依姿勢選建議身高；改數字時自動切到「自訂」。
+        self.pose = QtWidgets.QComboBox()
+        for pose, height in POSE_BODY_HEIGHTS.items():
+            self.pose.addItem(f"{pose}（{height}）", height)
+        self.pose.addItem("自訂", None)
+        self.pose.setToolTip("依姿勢套用建議身高；坐、趴是經驗值，可再微調數字")
+        self._sync_pose_from_height()
+        self.pose.currentIndexChanged.connect(self._pose_changed)
         size_row = QtWidgets.QHBoxLayout()
         size_row.addWidget(self.size_mode, 1)
         size_row.addWidget(self.size)
+        size_row.addWidget(self.pose)
         size_row.addWidget(self.body_height)
         options.addRow("輸出尺寸（像素）", size_row)
         self._size_mode_changed()
@@ -418,6 +434,23 @@ class AssetFactoryDialog(FramelessDialog):
         self.size.setVisible(mode != "doro")
         self.size.setEnabled(mode != "original")
         self.body_height.setVisible(mode == "doro")
+        self.pose.setVisible(mode == "doro")
+        self._schedule_preview()
+
+    def _sync_pose_from_height(self):
+        pose = pose_for_height(self.body_height.value())
+        index = self.pose.count() - 1 if pose is None else list(POSE_BODY_HEIGHTS).index(pose)
+        self.pose.blockSignals(True)
+        self.pose.setCurrentIndex(index)
+        self.pose.blockSignals(False)
+
+    def _pose_changed(self, *_):
+        height = self.pose.currentData()
+        if height is not None:
+            self.body_height.setValue(int(height))
+
+    def _body_height_changed(self, *_):
+        self._sync_pose_from_height()
         self._schedule_preview()
 
     def _schedule_preview(self, *_):

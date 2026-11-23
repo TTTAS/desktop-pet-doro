@@ -254,3 +254,18 @@ def test_missing_optional_dependencies_show_install_help(qtbot, monkeypatch):
     monkeypatch.setattr(QtWidgets.QMessageBox, "information", message)
     DialogManager(None, Mock()).show_asset_factory()
     assert ".[factory]" in message.call_args.args[2]
+
+
+def test_pose_preset_sets_body_height_and_custom_follows_edits(dialog):
+    dialog.size_mode.setCurrentIndex(dialog.size_mode.findData("doro"))
+    assert dialog.pose.isVisibleTo(dialog)
+    assert dialog.pose.currentText().startswith("站姿")  # default 167
+    dialog.pose.setCurrentIndex(dialog.pose.findData(90))
+    assert dialog.body_height.value() == 90
+    assert dialog._doro_spec().body_height == 90
+    dialog.body_height.setValue(133)
+    assert dialog.pose.currentText() == "自訂"
+    dialog.body_height.setValue(150)
+    assert dialog.pose.currentText().startswith("待機")
+    dialog.size_mode.setCurrentIndex(dialog.size_mode.findData("canvas"))
+    assert not dialog.pose.isVisibleTo(dialog)

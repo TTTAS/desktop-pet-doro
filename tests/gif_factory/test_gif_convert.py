@@ -446,3 +446,13 @@ def test_cli_flip_flags(tmp_path):
 
     assert main([str(source), str(out), "--no-matting", "--flip-h", "--flip-v"]) == 0
     assert extract_frames(out).frames[0].getpixel((18, 8))[3] == 255
+
+
+def test_pose_presets_are_valid_specs_and_round_trip():
+    from doro_app.core.gif_factory.output import POSE_BODY_HEIGHTS, pose_for_height
+
+    assert POSE_BODY_HEIGHTS["站姿"] == DoroSpec().body_height
+    for pose, height in POSE_BODY_HEIGHTS.items():
+        DoroSpec(body_height=height)  # must not raise
+        assert pose_for_height(height) == pose
+    assert pose_for_height(133) is None

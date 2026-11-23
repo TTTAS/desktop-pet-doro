@@ -24,6 +24,24 @@ _BODY_ALPHA_THRESHOLD = 32
 Box = tuple[int, int, int, int]
 
 
+# 依姿勢的建議身高(像素)。站姿量自 stand.gif、待機量自內建待機類(146~149);
+# 坐、趴是經驗值,實際素材可再微調。
+POSE_BODY_HEIGHTS: dict[str, int] = {
+    "站姿": 167,
+    "待機": 150,
+    "坐姿": 120,
+    "趴姿": 90,
+}
+
+
+def pose_for_height(height: int) -> str | None:
+    """身高剛好是某個姿勢預設時回傳該姿勢名稱,否則 None(自訂)。"""
+    for pose, value in POSE_BODY_HEIGHTS.items():
+        if value == height:
+            return pose
+    return None
+
+
 @dataclass(frozen=True)
 class DoroSpec:
     """Doro 內建素材的版面規格(量自 doro_app/res 內建動畫)。
