@@ -25,6 +25,7 @@ from .core.state import StateService
 from .core.state.transition_player import TransitionPlayer
 from .ui.components.bubble_controller import BubbleConfig, BubbleController
 from .ui.components.context_menu_controller import ContextMenuController
+from .ui.components.speech_bubble_window import SpeechBubbleWindow
 from .ui.controllers import ClickActionController, DialogManager, SpriteController, StateController
 from .ui.events.mouse_event_handler import MouseEventHandler
 from .ui.helpers import ChatUIHelper
@@ -84,6 +85,14 @@ class DoroApp:
             state_service=self._state_service,
             not_topmost=not_topmost,
             config_manager=self._config_manager,
+        )
+        # Speech bubble floats in its own window so talking never resizes
+        # (and never flickers) the character window.
+        self._speech_bubble = SpeechBubbleWindow(
+            self._bubble_controller,
+            self.window.view_model,
+            self.window,
+            stays_on_top=not not_topmost,
         )
 
         # ═════════════════════════════════════════════════════════════
@@ -286,18 +295,19 @@ class DoroApp:
         )
 
         # ═════════════════════════════════════════════════════════════
-        # BubbleController → Window connections (UI Layer internal)
-        # Window reads bubble state directly from BubbleController
-        # during paintEvent, so signals just trigger repaint/resize.
+        # BubbleController → SpeechBubbleWindow (UI Layer internal)
+        # The bubble window re-reads BubbleController + the state's bubble
+        # settings on every change; the character window is not involved.
         # ═════════════════════════════════════════════════════════════
 
-        self._bubble_controller.text_changed.connect(
-            lambda *_: (self.window.apply_window_preferred_size(), self.window.update())
+        bubble = self._speech_bubble
+        self._bubble_controller.text_changed.connect(lambda *_: bubble.sync())
+        self._bubble_controller.visibility_changed.connect(lambda *_: bubble.sync())
+        self._bubble_controller.repaint_requested.connect(bubble.sync)
+        self._state_controller.repaint_requested.connect(bubble.sync)
+        self.window.sprite_geometry_changed.connect(
+            lambda rect: bubble.follow(rect, self.window.floor_geometry())
         )
-        self._bubble_controller.visibility_changed.connect(
-            lambda *_: (self.window.apply_window_preferred_size(), self.window.update())
-        )
-        self._bubble_controller.repaint_requested.connect(self.window.update)
         self._bubble_controller.update_bubble_side_requested.connect(
             self.window.update_bubble_side_from_offset
         )
@@ -397,6 +407,7 @@ class DoroApp:
             core_manager=self.core_manager,
             bubble_controller=self._bubble_controller,
             on_interaction=self._interrupt_background_companionship,
+            on_history_expanded=self._speech_bubble.set_suppressed,
         )
         self._chat_ui = chat_ui
         self._chat_controller.request_failed.connect(chat_ui.request_failed)
@@ -490,6 +501,9 @@ class DoroApp:
     def run(self):
         """Start the application by showing the main window."""
         self.window.show()
+        self._speech_bubble.follow(
+            self.window.sprite_rect_on_screen(), self.window.floor_geometry()
+        )
         self._chat_ui.show_input()
 
     # ═════════════════════════════════════════════════════════════════
@@ -722,6 +736,7 @@ class DoroApp:
         # (subsystem, attribute-on-self, method-name-on-subsystem)
         shutters = [
             ("floating_chat", "_chat_ui", "shutdown"),
+            ("speech_bubble", "_speech_bubble", "hide"),
             ("automation", "_automation", "shutdown"),
             ("a11y", "_a11y", "shutdown"),
             ("foreground_tracker", "_fg_tracker", "stop"),
