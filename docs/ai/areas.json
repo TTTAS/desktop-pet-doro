@@ -309,14 +309,17 @@
     "entries": [
       "doro_app/utils/config_manager.py",
       "doro_app/utils/config_schema.py",
+      "doro_app/utils/atomic_file.py",
       "doro_app/utils/paths.py",
       "doro_app/utils/prompts.py"
     ],
     "tests": [
       "tests/test_config_manager.py",
-      "tests/test_config_schema.py"
+      "tests/test_config_schema.py",
+      "tests/core/state/test_atomic_persistence.py",
+      "tests/core/action/test_repository.py"
     ],
-    "purpose": "設定讀寫、schema、資源定位、提示詞載入與共用解析。"
+    "purpose": "設定讀寫、共用原子檔案保存、schema、資源定位、提示詞載入與共用解析。"
   },
   {
     "id": "factory",
