@@ -80,6 +80,19 @@ class CompanionDialog(QtWidgets.QDialog):
         self.effects = QtWidgets.QCheckBox("小動作與摸摸愛心（安靜時也會偶爾伸展）")
         self.effects.setChecked(config.ui.companion_effects)
         form.addRow(self.effects)
+        self.heartbeat = QtWidgets.QSpinBox()
+        self.heartbeat.setRange(0, 720)
+        self.heartbeat.setSingleStep(15)
+        self.heartbeat.setSuffix(" 分鐘")
+        self.heartbeat.setSpecialValueText("關閉")
+        self.heartbeat.setValue(config.ui.heartbeat_minutes)
+        form.addRow("主動關心", self.heartbeat)
+        heartbeat_hint = QtWidgets.QLabel(
+            "每隔一段時間依記得的事與提醒，判斷要不要主動說一句（會呼叫聊天模型；安靜時不會）。"
+            "你交代的提醒不受此設定影響，時間到一定會說。"
+        )
+        heartbeat_hint.setWordWrap(True)
+        form.addRow(heartbeat_hint)
         self.rest_state = QtWidgets.QComboBox()
         for key in states.visible_state_keys():
             state = states.get_state(key)
@@ -230,6 +243,7 @@ class CompanionDialog(QtWidgets.QDialog):
         self._config.update_ui(
             companion_interval_seconds=self.interval.value(),
             companion_effects=self.effects.isChecked(),
+            heartbeat_minutes=self.heartbeat.value(),
             companion_rest_state=key,
             companion_pose_keys=[
                 self.pose_list.item(i).data(QtCore.Qt.ItemDataRole.UserRole)

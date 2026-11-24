@@ -68,6 +68,33 @@ class ChatTool(BaseModel):
         return self
 
 
+class ChatRemind(BaseModel):
+    """使用者要 doro 在某個時間提醒的事。"""
+
+    text: str = Field(description="時間到時 doro 要說的提醒，簡短，例如「該吃藥囉」")
+    at: str | None = Field(
+        default=None,
+        description="提醒時間（當地時間）：HH:MM 或 YYYY-MM-DD HH:MM；用 in_minutes 時填 null",
+    )
+    in_minutes: int | None = Field(
+        default=None, description="幾分鐘後提醒（「十分鐘後」＝10）；用 at 時填 null"
+    )
+    daily: bool = Field(default=False, description="每天同一時間都提醒時 true（要搭配 at）")
+
+
+def _remind_list(cls, value):
+    """Lenient: keep only well-formed reminder requests, at most 3."""
+    if not isinstance(value, list):
+        return []
+    out = []
+    for item in value[:3]:
+        try:
+            out.append(ChatRemind.model_validate(item))
+        except Exception:
+            continue
+    return out
+
+
 def _fact_list(cls, value):
     """Lenient: anything that is not a list of strings becomes no change."""
     if not isinstance(value, list):
@@ -75,29 +102,40 @@ def _fact_list(cls, value):
     return [str(v).strip() for v in value if isinstance(v, str) and v.strip()][:5]
 
 
-def chat_reply_model(state_keys: list[str], *, memory: bool = False) -> type[BaseModel]:
+def chat_reply_model(
+    state_keys: list[str], *, memory: bool = False, reminders: bool = False
+) -> type[BaseModel]:
     base = character_reply_model(
         state_keys, move_model=ChatMove, tool_model=ChatTool, name="ChatReply"
     )
-    if not memory:
+    if not memory and not reminders:
         return base
-    # 記憶只開給使用者直接聊天：讀網頁、存在感等回覆沒有這兩個欄位。
-    return create_model(
-        "ChatReplyWithMemory",
-        __base__=base,
-        __validators__={
-            "_remember": field_validator("remember", mode="before")(_fact_list),
-            "_forget": field_validator("forget", mode="before")(_fact_list),
-        },
-        remember=(
+    # 記憶與提醒只開給使用者直接聊天：讀網頁、存在感等回覆沒有這些欄位。
+    fields: dict = {}
+    validators: dict = {}
+    if memory:
+        validators["_remember"] = field_validator("remember", mode="before")(_fact_list)
+        validators["_forget"] = field_validator("forget", mode="before")(_fact_list)
+        fields["remember"] = (
             list[str],
             Field(default_factory=list, description="這輪值得長期記住的使用者小事；沒有就空陣列"),
-        ),
-        forget=(
+        )
+        fields["forget"] = (
             list[str],
             Field(default_factory=list, description="使用者要 doro 忘掉的已記事項；沒有就空陣列"),
-        ),
-    )
+        )
+    if reminders:
+        validators["_remind"] = field_validator("remind", mode="before")(_remind_list)
+        validators["_cancel"] = field_validator("cancel_remind", mode="before")(_fact_list)
+        fields["remind"] = (
+            list[ChatRemind],
+            Field(default_factory=list, description="使用者要求的新提醒；沒有就空陣列"),
+        )
+        fields["cancel_remind"] = (
+            list[str],
+            Field(default_factory=list, description="要取消的已設提醒內容；沒有就空陣列"),
+        )
+    return create_model("ChatReplyPersonal", __base__=base, __validators__=validators, **fields)
 
 
 def web_answer_model(state_keys: list[str]) -> type[BaseModel]:
@@ -127,6 +165,14 @@ MEMORY_TASK = """\
 - 已經在 [Doro 記得的事] 裡的不要重複記；一般閒聊、玩笑、doro 自己的話都不要記。
 - 使用者說要忘掉某件事，或某件事已經不對了，就把那條原文放進 forget（必要時再 remember 新的）。
 - 不要記密碼、帳號、卡號、地址等敏感資料。
+"""
+
+REMINDER_TASK = """\
+【提醒（remind／cancel_remind）】
+- 使用者明確要 doro 在某個時間提醒他（「十分鐘後叫我」「九點提醒我吃藥」「每天十一點半叫我睡覺」）才用 remind；只是聊到時間不要設。
+- 相對時間用 in_minutes；指定時刻用 at（看 [現在時間] 換算成 HH:MM 或 YYYY-MM-DD HH:MM）；每天都要就 daily=true。
+- text 寫時間到時 doro 要說的一句話（例：「泡麵好了喔～」）。line 簡短答應，說出你設定的時間。
+- 使用者說不用提醒了，就把 [已設定的提醒] 裡那條的內容放進 cancel_remind。
 """
 
 WEB_ANSWER_TASK = (

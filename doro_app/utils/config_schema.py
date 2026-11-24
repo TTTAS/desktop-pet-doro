@@ -137,6 +137,8 @@ class UIConfig:
     companion_rest_state: str = "idle"
     companion_interval_seconds: int = 9
     companion_effects: bool = True
+    # 主動關心（心跳）間隔分鐘；0 = 關閉。到點提醒不受影響。
+    heartbeat_minutes: int = 45
     companion_pose_keys: list[str] = field(default_factory=lambda: ["happy"])
     sprite_foot_overrides: dict[str, float] = field(default_factory=dict)
 
@@ -174,6 +176,8 @@ class UIConfig:
             raise ValueError("companion_interval_seconds must be an integer from 1 to 3600")
         if not isinstance(self.companion_effects, bool):
             raise ValueError("companion_effects must be bool")
+        if type(self.heartbeat_minutes) is not int or not 0 <= self.heartbeat_minutes <= 720:
+            raise ValueError("heartbeat_minutes must be an integer from 0 to 720")
         if not isinstance(self.companion_pose_keys, list) or any(
             not isinstance(key, str) or not key.strip() for key in self.companion_pose_keys
         ):

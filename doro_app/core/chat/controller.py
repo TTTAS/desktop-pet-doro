@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import json
 from collections.abc import Callable
+from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -18,6 +19,7 @@ from ..llm.transport import resolve_chat_endpoint
 from .chat_reply import (
     CHAT_TASK,
     MEMORY_TASK,
+    REMINDER_TASK,
     WEB_ANSWER_TASK,
     chat_reply_model,
     web_answer_model,
@@ -25,6 +27,7 @@ from .chat_reply import (
 from .settings import ChatSettings
 
 if TYPE_CHECKING:
+    from ..heartbeat.reminders import ReminderBook
     from ..memory import MemoryStore
     from ..state import StateService
 
@@ -93,6 +96,8 @@ class ChatController(QtCore.QObject):
         doro_state_provider: TextProvider | None = None,
         a11y_tree_provider: TextProvider | None = None,
         memory: MemoryStore | None = None,
+        reminders: ReminderBook | None = None,
+        clock: Callable[[], datetime] | None = None,
         parent: QtCore.QObject | None = None,
     ):
         super().__init__(parent)
@@ -108,6 +113,9 @@ class ChatController(QtCore.QObject):
         self._a11y_tree_provider: TextProvider = a11y_tree_provider or (lambda: "")
         # Long-term memory; only direct user chat reads it with remember/forget.
         self._memory = memory
+        # Reminders the user asks for in chat; fired by HeartbeatController.
+        self._reminders = reminders
+        self._clock = clock or (lambda: datetime.now().astimezone())
 
         # User-configurable settings live in their own module (backlog #5).
         self._settings = ChatSettings(
@@ -129,6 +137,7 @@ class ChatController(QtCore.QObject):
         self._last_user_message = ""
         self._request_is_auto = False
         self._request_uses_memory = False
+        self._request_uses_reminders = False
 
         logger.info(
             f"ChatController initialized: server={self._settings.server_url}, "
@@ -189,6 +198,7 @@ class ChatController(QtCore.QObject):
             max_tokens_override=max_tokens,
             web_answer=web_answer,
             memory=self._memory_for(is_auto=is_auto, web_answer=web_answer),
+            reminders=self._reminders_for(is_auto=is_auto, web_answer=web_answer),
         )
 
         self._current_request_id = QtCore.QUuid.createUuid().toString()
@@ -214,6 +224,7 @@ class ChatController(QtCore.QObject):
         self._last_user_message = cleaned
         self._request_is_auto = is_auto
         self._request_uses_memory = self._memory_for(is_auto=is_auto, web_answer=web_answer)
+        self._request_uses_reminders = self._reminders_for(is_auto=is_auto, web_answer=web_answer)
 
         logger.info(f"Starting chat request (auto={is_auto}, web_answer={web_answer})")
         self.request_started.emit(cleaned, is_auto)
@@ -262,6 +273,8 @@ class ChatController(QtCore.QObject):
         self._trim_history()
         if self._request_uses_memory:
             self._update_memory(reply)
+        if self._request_uses_reminders:
+            self._update_reminders(reply)
 
         was_auto = self._request_is_auto
         self._reset_worker_state()
@@ -320,6 +333,7 @@ class ChatController(QtCore.QObject):
         self._last_user_message = ""
         self._request_is_auto = False
         self._request_uses_memory = False
+        self._request_uses_reminders = False
         self._current_request_id = None
         self._current_worker = None
 
@@ -328,6 +342,37 @@ class ChatController(QtCore.QObject):
     def _memory_for(self, *, is_auto: bool, web_answer: bool) -> bool:
         """Memory is read and written only for the user's own chat messages."""
         return self._memory is not None and self._memory.enabled and not is_auto and not web_answer
+
+    def _reminders_for(self, *, is_auto: bool, web_answer: bool) -> bool:
+        """Only the user's own chat may set or cancel reminders."""
+        return self._reminders is not None and not is_auto and not web_answer
+
+    def _update_reminders(self, reply) -> None:
+        from ..heartbeat.reminders import reminder_from_request
+
+        try:
+            now = self._clock()
+            for item in getattr(reply, "remind", []) or []:
+                reminder = reminder_from_request(
+                    item.text, now, at=item.at, in_minutes=item.in_minutes, daily=item.daily
+                )
+                if reminder is None:
+                    logger.info(f"Ignoring unusable reminder request: {item!r}")
+                    continue
+                self._reminders.add(reminder)
+            self._reminders.cancel(list(getattr(reply, "cancel_remind", []) or []))
+        except Exception as exc:  # reminders must never break chat
+            logger.warning(f"Reminder update failed: {exc}")
+
+    def _reminder_block(self) -> str:
+        now = self._clock()
+        weekday = "一二三四五六日"[now.weekday()]
+        lines = [f"[現在時間] {now:%Y-%m-%d}（週{weekday}）{now:%H:%M}"]
+        current = self._reminders.all()
+        if current:
+            lines.append("[已設定的提醒]")
+            lines.extend(f"- {r.describe()}" for r in current)
+        return "\n".join(lines)
 
     def _update_memory(self, reply) -> None:
         try:
@@ -345,6 +390,7 @@ class ChatController(QtCore.QObject):
         max_tokens_override: int | None = None,
         web_answer: bool = False,
         memory: bool = False,
+        reminders: bool = False,
     ) -> Callable[[], tuple]:
         """Freeze everything on the GUI thread; the returned closure only does I/O."""
         max_tokens = self._settings.max_tokens
@@ -358,8 +404,8 @@ class ChatController(QtCore.QObject):
             reply_model = web_answer_model(state_keys)
             system = compose_system(self._settings.system_prompt, WEB_ANSWER_TASK, reply_model)
         else:
-            reply_model = chat_reply_model(state_keys, memory=memory)
-            system = self._compose_system_prompt(reply_model, memory=memory)
+            reply_model = chat_reply_model(state_keys, memory=memory, reminders=reminders)
+            system = self._compose_system_prompt(reply_model, memory=memory, reminders=reminders)
 
         stop_tokens = self._settings.stop_tokens
         max_stop_tokens = self._settings.max_stop_tokens
@@ -382,10 +428,14 @@ class ChatController(QtCore.QObject):
 
         return ask
 
-    def _compose_system_prompt(self, reply_model=None, *, memory: bool = False) -> str:
+    def _compose_system_prompt(
+        self, reply_model=None, *, memory: bool = False, reminders: bool = False
+    ) -> str:
         """人設（使用者可改）＋ 聊天任務說明與當下情境 ＋ 回覆格式（程式負責）。"""
         if reply_model is None:
-            reply_model = chat_reply_model(self._visible_state_keys(), memory=memory)
+            reply_model = chat_reply_model(
+                self._visible_state_keys(), memory=memory, reminders=reminders
+            )
         task = CHAT_TASK.strip()
         providers = [
             self._state_text_provider,
@@ -396,6 +446,9 @@ class ChatController(QtCore.QObject):
         if memory:
             task = f"{task}\n\n{MEMORY_TASK.strip()}"
             providers.append(self._memory.prompt_block)
+        if reminders:
+            task = f"{task}\n\n{REMINDER_TASK.strip()}"
+            providers.append(self._reminder_block)
         for provider in providers:
             block = self._safe_call_provider(provider)
             if block:

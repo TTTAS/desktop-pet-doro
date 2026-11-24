@@ -19,6 +19,7 @@ from .core.chat.controller import ChatController
 from .core.chat.orchestrator import ChatOrchestrator
 from .core.companion import CompanionController
 from .core.core_manager import CoreManager
+from .core.heartbeat import HeartbeatController, ReminderBook
 from .core.idle_behavior_manager import IdleBehaviorManager
 from .core.memory import MemoryStore
 from .core.movement.manager import MovementManager
@@ -135,6 +136,7 @@ class DoroApp:
         self._memory = MemoryStore(
             deps.memory_dir, enabled=lambda: self._config_manager.chat.memory_enabled
         )
+        self._reminders = ReminderBook(deps.memory_dir)
         self._chat_controller = ChatController(
             self._prompt_file_path,
             state_service=self._state_service,
@@ -144,6 +146,7 @@ class DoroApp:
             doro_state_provider=lambda: self._build_doro_state_text(),
             a11y_tree_provider=lambda: self._a11y.read_foreground_tree() if self._a11y else "",
             memory=self._memory,
+            reminders=self._reminders,
         )
         # ─── Automation (Phase 1c) ───────────────────────────────
         # Optional: only constructed if mouse_enabled is True or the env var
@@ -211,6 +214,25 @@ class DoroApp:
             window=self.window,
             action_dispatcher=self._action_dispatcher,
             schedule=self._dispatcher_schedule,
+        )
+        # Goal-driven layer: reminders the user asked for + occasional check-ins.
+        self._heartbeat = HeartbeatController(
+            reminders=self._reminders,
+            orchestrator=self._chat_orchestrator,
+            busy=lambda: (
+                self._mouse_handler.is_dragging
+                or self._floating_chat_open()
+                or bool(self._bubble_controller.text)
+                or self._chat_orchestrator.is_inflight
+                or self._chat_orchestrator.is_web_busy
+                or QtWidgets.QApplication.activeModalWidget() is not None
+                or QtWidgets.QApplication.activePopupWidget() is not None
+            ),
+            quiet=lambda: self._companion.quiet,
+            interval_minutes=lambda: self._config_manager.ui.heartbeat_minutes,
+            idle_seconds=lambda: self.window.seconds_since_last_activity(),
+            memory=self._memory,
+            expression=self.window.play_expression,
         )
 
         # ═════════════════════════════════════════════════════════════
@@ -687,6 +709,7 @@ class DoroApp:
 
     def _interrupt_background_companionship(self) -> None:
         self._idle_behavior.interrupt()
+        self._heartbeat.interrupt()
         self._companion.interrupt()
         self.window.clear_expression()
 
@@ -743,6 +766,7 @@ class DoroApp:
         shutters = [
             ("floating_chat", "_chat_ui", "shutdown"),
             ("speech_bubble", "_speech_bubble", "hide"),
+            ("heartbeat", "_heartbeat", "shutdown"),
             ("automation", "_automation", "shutdown"),
             ("a11y", "_a11y", "shutdown"),
             ("foreground_tracker", "_fg_tracker", "stop"),

@@ -87,6 +87,28 @@
     "purpose": "本機 ~/.doro/memory 的記得的事與每日紀錄；只有使用者直接聊天會讀寫（remember／forget 欄位），網頁回答與自動台詞不寫；右鍵「記憶…」檢視、編輯、全部忘記或關閉。"
   },
   {
+    "id": "heartbeat",
+    "name": "心跳與提醒",
+    "aliases": [
+      "心跳",
+      "提醒",
+      "主動關心",
+      "heartbeat",
+      "reminder"
+    ],
+    "scope": [
+      "doro_app/core/heartbeat/**/*.py"
+    ],
+    "entries": [
+      "doro_app/core/heartbeat/controller.py",
+      "doro_app/core/heartbeat/reminders.py"
+    ],
+    "tests": [
+      "tests/core/heartbeat"
+    ],
+    "purpose": "使用者在聊天中要求的提醒（remind／cancel_remind，存 ~/.doro/memory/reminders.md）到點由 Doro 說出，安靜時也會；每隔 heartbeat_minutes 依記得的事、時間與提醒做開口判斷的主動關心，安靜或使用者正在互動時不做。"
+  },
+  {
     "id": "web",
     "name": "指令上網",
     "aliases": [

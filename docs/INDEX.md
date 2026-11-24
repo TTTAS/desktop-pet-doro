@@ -27,6 +27,7 @@
 - [0004：角色回覆與網站操作](adr/0004-character-replies-and-operation-safety.md)
 - [0005：結構化回覆與提示詞分層](adr/0005-structured-llm-replies.md)
 - [0006：本機長期記憶](adr/0006-local-memory.md)
+- [0007：心跳——提醒與主動關心](adr/0007-heartbeat.md)
 
 ## 按需參考
 

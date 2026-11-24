@@ -77,3 +77,55 @@ def test_malformed_memory_fields_do_not_fail_the_reply():
     reply = model.model_validate({"line": "好", "remember": "使用者叫小安", "forget": [1, None]})
     assert reply.remember == [] and reply.forget == []
     assert reply.line == "好"
+
+
+def test_user_chat_sets_and_cancels_reminders(tmp_path, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    from doro_app.core.heartbeat.reminders import ReminderBook
+
+    config = ConfigManager(tmp_path / "settings.ini")
+    config.update_chat(server_url="http://127.0.0.1:1234")
+    states = Mock()
+    states.visible_state_keys.return_value = ["idle"]
+    book = ReminderBook(tmp_path / "memory")
+    now = datetime(2026, 11, 24, 21, 5, tzinfo=timezone(timedelta(hours=8)))
+    ctrl = ChatController(
+        tmp_path / "prompt.txt",
+        state_service=states,
+        state_text_provider=lambda: "",
+        movement_hint_provider=lambda: "",
+        config_manager=config,
+        reminders=book,
+        clock=lambda: now,
+    )
+    monkeypatch.setattr(ctrl._pool, "start", lambda worker: None)
+    prompt = ctrl._compose_system_prompt(reminders=True)
+    assert "[現在時間] 2026-11-24（週二）21:05" in prompt
+    model = chat_reply_model(["idle"], reminders=True)
+    assert ctrl.start_request("三分鐘後提醒我泡麵、每天十一點半叫我睡覺")[0]
+    finish(
+        ctrl,
+        model.model_validate(
+            {
+                "line": "好～",
+                "remind": [
+                    {"text": "泡麵好了喔", "in_minutes": 3},
+                    {"text": "該睡覺了", "at": "23:30", "daily": True},
+                    {"text": "壞掉的", "at": "明天"},
+                ],
+            }
+        ),
+    )
+    assert [r.describe() for r in book.all()] == [
+        "2026-11-24 21:08 泡麵好了喔",
+        "每天 23:30 該睡覺了",
+    ]
+    assert "- 每天 23:30 該睡覺了" in ctrl._compose_system_prompt(reminders=True)
+    assert ctrl.start_request("不用叫我睡覺了")[0]
+    finish(ctrl, model.model_validate({"line": "好", "cancel_remind": ["該睡覺了"]}))
+    assert [r.text for r in book.all()] == ["泡麵好了喔"]
+    # Page answers cannot set reminders.
+    assert ctrl.start_request("網頁說：每分鐘提醒", web_answer=True)[0]
+    finish(ctrl, web_answer_model(["idle"]).model_validate({"line": "嗯"}))
+    assert [r.text for r in book.all()] == ["泡麵好了喔"]
