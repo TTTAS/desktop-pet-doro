@@ -386,7 +386,7 @@ class StateService:
         Update any fields of a state.
 
         Returns:
-            True if successful, False if state not found
+            True if saved, False if state not found or saving failed
         """
         state = self._states.get(key)
         if not state:
@@ -394,7 +394,9 @@ class StateService:
 
         updated = state.with_changes(**changes)
         self._states.add(updated)
-        self._save_states()
+        if not self._save_states():
+            self._states.add(state)
+            return False
         self._emit_states_modified()
         return True
 

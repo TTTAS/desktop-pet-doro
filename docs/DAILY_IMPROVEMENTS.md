@@ -81,3 +81,29 @@ python scripts/repo_map.py --check
 1. `ActionService.remove_action_gif()` 目前先刪素材再同步設定；設計先暫存待刪素材、保存成功再清除的流程，並驗證失敗回復。
 2. `ActionService.add_action_gif()` 成功複製後若設定保存失敗，應檢查如何回復素材池與狀態綁定的一致性。
 3. Windows 檔案占用與圖庫錯誤提示的實機驗證。
+
+## 2026-11-26（台北時間，第二輪）：動作刪除失敗保留原始素材
+
+- 起始版本：`a5e4d5f`，工作樹乾淨；接續上一輪的動作素材刪除候選。
+- 問題：`remove_action_gif()` 先刪檔再保存綁定，設定失敗會讓舊綁定指向已消失的動畫。另發現 `StateService.update_state()` 忽略保存結果，即使寫入失敗仍回報成功並發出更新事件。
+- 改進：從已列出的素材選取精確檔名，先將自有素材移至同目錄 `.pending-delete` 檔，所有綁定保存成功後才清除。保存失敗則回復原檔；共用素材僅解除綁定。同步 click 顯示狀態失敗時補償先前更新的動作／顯示綁定。`update_state()` 保存失敗時還原記憶體、回傳 False，且不發出成功事件。
+- 參考：[SQLite Atomic Commit](https://www.sqlite.org/atomiccommit.html) 的保留原始資料供回復、成功後再清理的設計原則；此處只借用回復流程，未引入 SQLite，也不宣稱具備其斷電恢復保證。
+- 驗證：新增 15 個案例，涵蓋兩種 click 動作的單檔／最後一張／多檔／共享素材、兩個顯示狀態保存失敗、失敗狀態更新不發成功事件、暫存／還原／清理遭鎖定、拒絕未列出的相對路徑。最初 11 個案例中有 9 個在修正前失敗；修正後相關狀態、動作、圖庫與整合測試共 **369 passed**。
+- 檢查：Black 26.3.1、Ruff 0.16.8、`git diff --check` 與 repo 地圖檢查通過；功能說明與生成地圖同步更新。
+- 失敗邊界：若還原檔案亦失敗，原始資料留在暫存位置並透過 `GifStorageError` 回報位置；成功提交後清理失敗則只保留不會播放的暫存檔並記錄警告。連續故障可能使綁定補償保存也失敗，此時會記錄錯誤；原始素材仍會嘗試還原。此流程不是跨檔原子交易，尚未提供啟動時恢復、整批刪除交易或 Windows 實機驗證。
+
+### 本輪驗證重跑
+
+```sh
+cd /workspace/desktop-pet-doro
+PYTHONPATH=. QT_QPA_PLATFORM=offscreen /workspace/.doro-test-venv/bin/python /workspace/.doro-cloud/run_tests.py tests/core/state tests/core/action tests/integration/test_state_lifecycle.py tests/ui/components/test_pet_click_animation.py tests/ui/dialogs/test_action_galleries.py -o addopts= -q
+/workspace/.doro-test-venv/bin/python -m black --check doro_app/core/action/service.py doro_app/core/state/service.py tests/core/state/test_service.py tests/ui/dialogs/test_action_galleries.py
+/workspace/.doro-test-venv/bin/python -m ruff check doro_app/core/action/service.py doro_app/core/state/service.py tests/core/state/test_service.py tests/ui/dialogs/test_action_galleries.py
+python scripts/repo_map.py --check
+```
+
+### 接續候選（第四輪）
+
+1. 素材新增完成但設定保存失敗時，回復新素材與舊單檔遷移；目前只補償綁定，素材池仍可能保留新增項目。
+2. `StateService.update_visual_config()` 仍忽略保存結果；檢查姿勢設定介面的保存失敗提示與重試。
+3. Windows 檔案占用實測與殘留 `.pending-delete` 素材的復原機制。

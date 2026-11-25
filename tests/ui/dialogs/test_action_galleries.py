@@ -9,6 +9,7 @@ from PySide6 import QtWidgets
 
 from doro_app.core.action.repository import ActionRepository
 from doro_app.core.action.service import ActionService
+from doro_app.core.exceptions import ConfigSaveError, GifStorageError
 from doro_app.core.state import GifRepository, Transition
 from doro_app.ui.dialogs.move_state.edit_dialog import EditMoveStateDialog
 from doro_app.ui.dialogs.move_state.manager_dialog import MoveStateManagerDialog
@@ -92,6 +93,134 @@ def test_failed_pool_import_keeps_legacy_binding_playable(gallery_services, key,
     assert action.resolve_action_gif_path(key) == path
     assert action.add_action_gif(key, sources[1])
     assert len(action.list_action_gif_paths(key)) == 2
+
+
+@pytest.mark.parametrize("key", ["click", "pet_click"])
+@pytest.mark.parametrize("layout", ["single", "last", "multiple", "shared"])
+def test_failed_delete_preserves_artwork_and_binding(gallery_services, monkeypatch, key, layout):
+    state, action, repo, sources = gallery_services
+    if layout == "shared":
+        assert state.set_gif("pose", sources[0])
+        assert repo.update_gif_id(key, state.get_state("pose").gif_id)
+    elif layout == "single":
+        bind = action.bind_click_gif if key == "click" else action.bind_pet_click_gif
+        assert bind(sources[0])
+    else:
+        assert action.add_action_gif(key, sources[0])
+        if layout == "multiple":
+            assert action.add_action_gif(key, sources[1])
+    action.bootstrap()
+    paths = action.list_action_gif_paths(key)
+    original = {path: path.read_bytes() for path in paths}
+    config = repo.file_path.read_bytes()
+    entry = repo.get(key)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(repo, "save", lambda: False)
+        assert action.remove_action_gif(key, paths[0].name) is False
+
+    assert action.list_action_gif_paths(key) == paths
+    assert {path: path.read_bytes() for path in paths} == original
+    assert repo.get(key) == entry
+    assert repo.file_path.read_bytes() == config
+    repo.load()
+    assert repo.get(key) == entry
+    assert action.remove_action_gif(key, paths[0].name)
+    if layout == "shared":
+        assert paths[0].read_bytes() == original[paths[0]]
+    else:
+        assert not paths[0].exists()
+    assert action.list_action_gif_paths(key) == paths[1:]
+
+
+@pytest.mark.parametrize("failed_save", [1, 2])
+def test_failed_display_update_restores_removed_asset_and_bindings(
+    gallery_services, monkeypatch, failed_save
+):
+    state, action, repo, sources = gallery_services
+    assert action.add_action_gif("click", sources[0])
+    action.bootstrap()  # Share the binding with click_failed.
+    assert action.add_action_gif("click", sources[1])
+    paths = action.list_action_gif_paths("click")
+    config = repo.file_path.read_bytes()
+    before = {key: state.get_state(key) for key in ("click_action", "click_failed")}
+    save = state._state_repo.save_all
+    calls = 0
+
+    def fail_once(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == failed_save:
+            raise ConfigSaveError("states.json", "simulated disk failure")
+        return save(*args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(state._state_repo, "save_all", fail_once)
+        assert action.remove_action_gif("click", paths[0].name) is False
+
+    assert action.list_action_gif_paths("click") == paths
+    assert paths[0].read_bytes() == sources[0].read_bytes()
+    assert repo.file_path.read_bytes() == config
+    assert {key: state.get_state(key) for key in before} == before
+    assert action.remove_action_gif("click", paths[0].name)
+
+
+@pytest.mark.parametrize("failure", ["stage", "restore", "cleanup"])
+def test_delete_io_failures_preserve_original_bytes(gallery_services, monkeypatch, failure):
+    _, action, repo, sources = gallery_services
+    assert action.add_action_gif("pet_click", sources[0])
+    target = action.list_action_gif_paths("pet_click")[0]
+    original = target.read_bytes()
+    config = repo.file_path.read_bytes()
+    replace = Path.replace
+    unlink = Path.unlink
+
+    def locked_replace(path, destination):
+        if (failure == "stage" and path == target) or (
+            failure == "restore" and Path(destination) == target
+        ):
+            raise OSError("file is locked")
+        return replace(path, destination)
+
+    def locked_cleanup(path, *args, **kwargs):
+        if path.suffix == ".pending-delete":
+            raise OSError("cleanup is locked")
+        return unlink(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "replace", locked_replace)
+    if failure == "restore":
+        monkeypatch.setattr(repo, "save", lambda: False)
+        with pytest.raises(GifStorageError, match="original remains at") as error:
+            action.remove_action_gif("pet_click", target.name)
+        staged = list(target.parent.glob("*.pending-delete"))
+        assert len(staged) == 1
+        assert str(staged[0]) in str(error.value)
+        assert staged[0].read_bytes() == original
+        assert repo.file_path.read_bytes() == config
+    elif failure == "stage":
+        assert action.remove_action_gif("pet_click", target.name) is False
+        assert target.read_bytes() == original
+        assert repo.file_path.read_bytes() == config
+        assert list(target.parent.iterdir()) == [target]
+    else:
+        monkeypatch.setattr(Path, "unlink", locked_cleanup)
+        assert action.remove_action_gif("pet_click", target.name) is True
+        assert not target.exists()
+        assert action.list_action_gif_paths("pet_click") == []
+        assert repo.get("pet_click").gif_id is None
+        staged = list(target.parent.glob("*.pending-delete"))
+        assert len(staged) == 1
+        assert staged[0].read_bytes() == original
+
+
+def test_delete_rejects_unlisted_filename(gallery_services):
+    _, action, repo, sources = gallery_services
+    assert action.add_action_gif("pet_click", sources[0])
+    target = action.list_action_gif_paths("pet_click")[0]
+    config = repo.file_path.read_bytes()
+    assert not action.remove_action_gif("pet_click", "../" + target.name)
+    assert target.read_bytes() == sources[0].read_bytes()
+    assert repo.file_path.read_bytes() == config
 
 
 @pytest.mark.parametrize("key", ["click", "pet_click", "pet_drag", "walk", "rise"])

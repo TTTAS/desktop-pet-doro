@@ -180,7 +180,7 @@
       "tests/core/action",
       "tests/ui/components/test_pet_click_animation.py"
     ],
-    "purpose": "序列化動作、等待完成與取消；管理桌面點擊及 Doro 被點擊的獨立多張素材池與隨機播放。"
+    "purpose": "序列化動作、等待完成與取消；管理桌面點擊及 Doro 被點擊的獨立多張素材池與隨機播放；刪除素材先暫存，保存綁定失敗時還原。"
   },
   {
     "id": "reaction",
