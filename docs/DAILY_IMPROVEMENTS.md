@@ -55,3 +55,29 @@ python scripts/repo_map.py --check
 1. 檢查 `ActionService` 的素材新增／移除與設定保存的先後次序，避免設定失敗後素材已被替換或刪除；需以故障測試界定可回復範圍。
 2. 檢查姿勢編輯介面的保存失敗提示與重試流程。
 3. 在 Windows 實機驗證檔案占用時的失敗回報與重試。
+
+## 2026-11-26（台北時間）：素材匯入失敗不留下破損動畫
+
+- 起始版本：`b584cd4`，工作樹乾淨。從動作素材保存流程追查到共用的 `GifRepository.add_gif()`。
+- 問題：原流程先遷移單檔素材再直接複製新動畫；複製失敗會留下可被隨機播放選中的半成品，舊綁定路徑也可能失效。選取目前的單檔素材作為匯入來源時，來源會被提早搬走而造成必然失敗。
+- 改進：先將來源完整複製至同目錄 `.tmp` 檔，關閉暫存檔後才遷移原素材、以 rename 替換新檔。複製失敗清理暫存；新檔發布失敗嘗試還原原路徑。若還原亦被鎖定，保留遷移後的原始素材並在 `GifStorageError` 提供位置。建立目錄失敗也納入既有錯誤契約。
+- 參考：[rsync 官方手冊](https://download.samba.org/pub/rsync/rsync.1.html) 的暫存後移入目的位置策略；採用同檔案系統暫存，避免讓未完成的檔案進入播放素材池。
+- 驗證：新增 11 個案例，包括 GIF／APNG／WebP 原檔作為匯入來源、空／單檔／多檔圖庫的部分複製失敗、遷移與發布失敗、還原再次失敗的原檔保留，以及兩種 click 動作在失敗後的播放、設定重載與重試。最先新增的 8 個回歸案例在修改前全數失敗；修正後共 **354 passed**。
+- 檢查：Black 26.3.1、Ruff 0.16.8、`git diff --check` 與 repo 地圖檢查通過；公開介面與功能入口未變。
+- 邊界：本次處理素材複製／遷移的 I/O 失敗；成功匯入後才發生 JSON 保存失敗、刪除素材的回復及多檔交易仍待後續處理。未提供程序強制中止／斷電的交易保證，也未完成 Windows 實機驗證。清理失敗的 `.tmp` 會記錄警告且不會被選作動畫。
+
+### 本輪驗證重跑
+
+```sh
+cd /workspace/desktop-pet-doro
+PYTHONPATH=. QT_QPA_PLATFORM=offscreen /workspace/.doro-test-venv/bin/python /workspace/.doro-cloud/run_tests.py tests/core/state tests/core/action tests/integration/test_state_lifecycle.py tests/ui/components/test_pet_click_animation.py tests/ui/dialogs/test_action_galleries.py -o addopts= -q
+/workspace/.doro-test-venv/bin/python -m black --check doro_app/core/state/repository.py tests/core/state/test_multi_gif.py tests/ui/dialogs/test_action_galleries.py
+/workspace/.doro-test-venv/bin/python -m ruff check doro_app/core/state/repository.py tests/core/state/test_multi_gif.py tests/ui/dialogs/test_action_galleries.py
+python scripts/repo_map.py --check
+```
+
+### 接續候選
+
+1. `ActionService.remove_action_gif()` 目前先刪素材再同步設定；設計先暫存待刪素材、保存成功再清除的流程，並驗證失敗回復。
+2. `ActionService.add_action_gif()` 成功複製後若設定保存失敗，應檢查如何回復素材池與狀態綁定的一致性。
+3. Windows 檔案占用與圖庫錯誤提示的實機驗證。

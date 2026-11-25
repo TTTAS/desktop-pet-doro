@@ -1,5 +1,8 @@
 """All action cards expose the same gallery, including real persisted playback pools."""
 
+import shutil
+from pathlib import Path
+
 import pytest
 from PIL import Image
 from PySide6 import QtWidgets
@@ -61,6 +64,34 @@ def test_legacy_binding_becomes_persistent_random_pool(gallery_services, key, mo
     assert repo.get(key).gif_id is None
     if key == "pet_click":
         assert action.resolve_action_gif_path(key) is None
+
+
+@pytest.mark.parametrize("key", ["click", "pet_click"])
+def test_failed_pool_import_keeps_legacy_binding_playable(gallery_services, key, monkeypatch):
+    _, action, repo, sources = gallery_services
+    bind = action.bind_click_gif if key == "click" else action.bind_pet_click_gif
+    assert bind(sources[0])
+    path = action.resolve_action_gif_path(key)
+    original = path.read_bytes()
+    binding = repo.get(key).gif_id
+    config = repo.file_path.read_bytes()
+
+    def partial_copy(src, dst):
+        Path(dst).write_bytes(b"partial")
+        raise OSError("disk full")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(shutil, "copy2", partial_copy)
+        assert action.add_action_gif(key, sources[1]) is False
+
+    assert action.resolve_action_gif_path(key) == path
+    assert path.read_bytes() == original
+    assert repo.get(key).gif_id == binding
+    assert repo.file_path.read_bytes() == config
+    repo.load()
+    assert action.resolve_action_gif_path(key) == path
+    assert action.add_action_gif(key, sources[1])
+    assert len(action.list_action_gif_paths(key)) == 2
 
 
 @pytest.mark.parametrize("key", ["click", "pet_click", "pet_drag", "walk", "rise"])

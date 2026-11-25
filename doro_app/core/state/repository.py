@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import random
 import shutil
+import tempfile
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -219,7 +220,7 @@ class GifRepository:
         Add a GIF to a state's subfolder.
 
         Creates the subfolder if needed. If a single-file GIF ({key}.gif) exists,
-        it is automatically migrated into the subfolder first.
+        it is migrated only after the incoming file has been copied completely.
         Auto-generates sequential filenames ({key}_1.gif, {key}_2.gif, ...).
 
         Args:
@@ -237,36 +238,56 @@ class GifRepository:
             raise GifNotFoundError(str(source_path))
 
         state_dir = self._state_dir(state_key)
-        state_dir.mkdir(parents=True, exist_ok=True)
-
         safe_key = self._sanitize_key(state_key)
-
-        # Preserve the source file extension (.gif, .apng, .webp, etc.)
         ext = source_path.suffix.lower() if source_path.suffix else ".gif"
-
-        # Auto-migrate: move single file into subfolder if transitioning to multi
         primary = self._primary_path(state_key)
-        if primary.is_file() and not self.list_gifs(state_key):
-            migrated = state_dir / f"{safe_key}_1{primary.suffix}"
-            try:
-                shutil.move(str(primary), str(migrated))
-            except OSError as e:
-                raise GifStorageError(f"Failed to migrate single-file GIF: {e}")
-
-        # Find next available index
-        existing = self.list_gifs(state_key)
-        index = len(existing) + 1
-        dest = state_dir / f"{safe_key}_{index}{ext}"
-        # Handle collision (shouldn't happen normally)
-        while dest.exists():
-            index += 1
-            dest = state_dir / f"{safe_key}_{index}{ext}"
-
+        staged = None
+        migrated = None
         try:
-            shutil.copy2(source_path, dest)
+            state_dir.mkdir(parents=True, exist_ok=True)
+            # A .tmp file is never selected as an animation. Close it before
+            # copying/replacing for Windows, and copy before moving the primary
+            # because the user may have selected that very file as the source.
+            with tempfile.NamedTemporaryFile(dir=state_dir, suffix=".tmp", delete=False) as temp:
+                staged = Path(temp.name)
+            shutil.copy2(source_path, staged)
+
+            existing = self.list_gifs(state_key)
+            if primary.is_file() and not existing:
+                index = 1
+                target = state_dir / f"{safe_key}_{index}{primary.suffix}"
+                while target.exists():
+                    index += 1
+                    target = state_dir / f"{safe_key}_{index}{primary.suffix}"
+                primary.replace(target)
+                migrated = target
+
+            index = len(existing) + (1 if migrated else 0) + 1
+            dest = state_dir / f"{safe_key}_{index}{ext}"
+            while dest.exists():
+                index += 1
+                dest = state_dir / f"{safe_key}_{index}{ext}"
+            staged.replace(dest)
+            staged = None
             return self._to_resource_id(dest)
         except OSError as e:
-            raise GifStorageError(f"Failed to copy GIF: {e}")
+            if migrated is not None:
+                try:
+                    migrated.replace(primary)
+                except OSError as rollback_error:
+                    # Keep the original bytes at the migrated path if restoring
+                    # the filename is also blocked; report its recovery location.
+                    raise GifStorageError(
+                        f"Failed to add GIF: {e}; original remains at {migrated}; "
+                        f"failed to restore {primary}: {rollback_error}"
+                    ) from e
+            raise GifStorageError(f"Failed to add GIF: {e}") from e
+        finally:
+            if staged is not None:
+                try:
+                    staged.unlink(missing_ok=True)
+                except OSError as cleanup_error:
+                    logger.warning("Failed to remove staged GIF %s: %s", staged, cleanup_error)
 
     def remove_gif(self, state_key: str, filename: str) -> bool:
         """
