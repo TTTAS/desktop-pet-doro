@@ -6,6 +6,9 @@ import json
 import random
 import shutil
 import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -29,6 +32,17 @@ ANIMATED_EXTENSIONS = (".gif", ".apng", ".webp")
 def _is_animated_file(path: Path) -> bool:
     """Check if a path has a supported animated image extension."""
     return path.suffix.lower() in ANIMATED_EXTENSIONS and path.is_file()
+
+
+@dataclass
+class _PendingGifImport:
+    """A published import that remains reversible until its owner commits it."""
+
+    resource_id: str
+    committed: bool = False
+
+    def commit(self) -> None:
+        self.committed = True
 
 
 class GifRepository:
@@ -234,6 +248,18 @@ class GifRepository:
             GifNotFoundError: Source file does not exist
             GifStorageError: Failed to copy file
         """
+        with self.stage_gif_import(source_path, state_key) as pending:
+            pending.commit()
+            return pending.resource_id
+
+    @contextmanager
+    def stage_gif_import(self, source_path: Path, state_key: str) -> Iterator[_PendingGifImport]:
+        """Import for a subsequent settings save; commit only after it succeeds.
+
+        Leaving without commit, or raising, removes this import and restores any
+        migrated single file. Nest imports in LIFO order for a multi-file edit.
+        This is synchronous rollback, not crash recovery or concurrent writing.
+        """
         if not source_path.is_file():
             raise GifNotFoundError(str(source_path))
 
@@ -243,6 +269,8 @@ class GifRepository:
         primary = self._primary_path(state_key)
         staged = None
         migrated = None
+        published = None
+        committed = False
         try:
             state_dir.mkdir(parents=True, exist_ok=True)
             # A .tmp file is never selected as an animation. Close it before
@@ -269,25 +297,36 @@ class GifRepository:
                 dest = state_dir / f"{safe_key}_{index}{ext}"
             staged.replace(dest)
             staged = None
-            return self._to_resource_id(dest)
+            published = dest
+            pending = _PendingGifImport(self._to_resource_id(dest))
+            yield pending
+            committed = pending.committed
         except OSError as e:
-            if migrated is not None:
-                try:
-                    migrated.replace(primary)
-                except OSError as rollback_error:
-                    # Keep the original bytes at the migrated path if restoring
-                    # the filename is also blocked; report its recovery location.
-                    raise GifStorageError(
-                        f"Failed to add GIF: {e}; original remains at {migrated}; "
-                        f"failed to restore {primary}: {rollback_error}"
-                    ) from e
             raise GifStorageError(f"Failed to add GIF: {e}") from e
         finally:
+            rollback_errors = []
+            if not committed:
+                if published is not None:
+                    try:
+                        published.unlink(missing_ok=True)
+                    except OSError as error:
+                        rollback_errors.append(
+                            f"Failed to remove uncommitted GIF {published}: {error}"
+                        )
+                if migrated is not None:
+                    try:
+                        migrated.replace(primary)
+                    except OSError as error:
+                        rollback_errors.append(
+                            f"Original remains at {migrated}; failed to restore {primary}: {error}"
+                        )
             if staged is not None:
                 try:
                     staged.unlink(missing_ok=True)
                 except OSError as cleanup_error:
                     logger.warning("Failed to remove staged GIF %s: %s", staged, cleanup_error)
+            if rollback_errors:
+                raise GifStorageError("; ".join(rollback_errors))
 
     def remove_gif(self, state_key: str, filename: str) -> bool:
         """

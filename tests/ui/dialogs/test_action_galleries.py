@@ -96,6 +96,94 @@ def test_failed_pool_import_keeps_legacy_binding_playable(gallery_services, key,
 
 
 @pytest.mark.parametrize("key", ["click", "pet_click"])
+@pytest.mark.parametrize("layout", ["empty", "single", "pool", "shared"])
+def test_failed_import_save_restores_original_files_and_bindings(
+    gallery_services, monkeypatch, key, layout
+):
+    state, action, repo, sources = gallery_services
+    if layout == "single":
+        bind = action.bind_click_gif if key == "click" else action.bind_pet_click_gif
+        assert bind(sources[0])
+    elif layout == "pool":
+        assert action.add_action_gif(key, sources[0])
+    elif layout == "shared":
+        assert state.set_gif("pose", sources[0])
+        assert repo.update_gif_id(key, state.get_state("pose").gif_id)
+    assert repo.save()
+    action.bootstrap()
+    storage = action._gif_repo.storage_dir
+    original = {p: p.read_bytes() for p in storage.rglob("*") if p.is_file()}
+    binding = repo.get(key)
+    config = repo.file_path.read_bytes()
+    paths = action.list_action_gif_paths(key)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(repo, "save", lambda: False)
+        assert action.add_action_gif(key, sources[1]) is False
+
+    assert {p: p.read_bytes() for p in storage.rglob("*") if p.is_file()} == original
+    assert action.list_action_gif_paths(key) == paths
+    assert repo.get(key) == binding
+    assert repo.file_path.read_bytes() == config
+    repo.load()
+    assert repo.get(key) == binding
+    assert action.add_action_gif(key, sources[1])
+    assert len(action.list_action_gif_paths(key)) == (1 if layout == "empty" else 2)
+
+
+@pytest.mark.parametrize("failed_save", [1, 2])
+def test_failed_import_display_save_restores_single_file(
+    gallery_services, monkeypatch, failed_save
+):
+    state, action, repo, sources = gallery_services
+    assert action.bind_click_gif(sources[0])
+    action.bootstrap()
+    storage = action._gif_repo.storage_dir
+    original = {p: p.read_bytes() for p in storage.rglob("*") if p.is_file()}
+    before = {key: state.get_state(key) for key in ("click_action", "click_failed")}
+    config = repo.file_path.read_bytes()
+    save = state._state_repo.save_all
+    calls = 0
+
+    def fail_once(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == failed_save:
+            raise ConfigSaveError("states.json", "simulated storage failure")
+        return save(*args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(state._state_repo, "save_all", fail_once)
+        assert action.add_action_gif("click", sources[1]) is False
+
+    assert {p: p.read_bytes() for p in storage.rglob("*") if p.is_file()} == original
+    assert {key: state.get_state(key) for key in before} == before
+    assert repo.file_path.read_bytes() == config
+    assert action.add_action_gif("click", sources[1])
+
+
+@pytest.mark.parametrize("key", ["click", "pet_click"])
+def test_second_copy_failure_removes_imported_shared_copy(gallery_services, monkeypatch, key):
+    state, action, repo, sources = gallery_services
+    assert state.set_gif("pose", sources[0])
+    assert repo.update_gif_id(key, state.get_state("pose").gif_id)
+    storage = action._gif_repo.storage_dir
+    original = {p: p.read_bytes() for p in storage.rglob("*") if p.is_file()}
+    copy = shutil.copy2
+
+    def fail_new_source(src, dst):
+        if src == sources[1]:
+            raise OSError("disk full")
+        return copy(src, dst)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(shutil, "copy2", fail_new_source)
+        assert action.add_action_gif(key, sources[1]) is False
+    assert {p: p.read_bytes() for p in storage.rglob("*") if p.is_file()} == original
+    assert action.add_action_gif(key, sources[1])
+
+
+@pytest.mark.parametrize("key", ["click", "pet_click"])
 @pytest.mark.parametrize("layout", ["single", "last", "multiple", "shared"])
 def test_failed_delete_preserves_artwork_and_binding(gallery_services, monkeypatch, key, layout):
     state, action, repo, sources = gallery_services

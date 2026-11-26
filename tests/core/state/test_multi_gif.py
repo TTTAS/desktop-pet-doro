@@ -119,6 +119,64 @@ class TestGifRepositoryPickRandomGif:
 class TestGifRepositoryAddGif:
     """Test adding GIFs to a state's subfolder."""
 
+    @pytest.mark.parametrize("commit_before_error", [False, True])
+    def test_staged_import_exception_restores_original(self, tmp_path, commit_before_error):
+        repo = GifRepository(tmp_path)
+        primary = tmp_path / "stand.gif"
+        primary.write_bytes(b"original")
+        source = tmp_path / "source.webp"
+        source.write_bytes(b"new animation")
+        with (
+            pytest.raises(ValueError, match="caller failed"),
+            repo.stage_gif_import(source, "stand") as pending,
+        ):
+            assert repo.get_path(pending.resource_id).read_bytes() == b"new animation"
+            if commit_before_error:
+                pending.commit()
+            raise ValueError("caller failed")
+        assert primary.read_bytes() == b"original"
+        assert repo.list_gifs("stand") == []
+        assert list((tmp_path / "stand").iterdir()) == []
+
+    @pytest.mark.parametrize("failure", ["remove_new", "restore_old"])
+    def test_import_rollback_attempts_both_steps_and_reports_failure(
+        self, tmp_path, monkeypatch, failure
+    ):
+        repo = GifRepository(tmp_path)
+        primary = tmp_path / "stand.gif"
+        primary.write_bytes(b"original")
+        source = tmp_path / "source.webp"
+        source.write_bytes(b"new animation")
+        unlink = Path.unlink
+        replace = Path.replace
+
+        def fail_remove(path, *args, **kwargs):
+            if path.suffix == ".webp" and path.parent.name == "stand":
+                raise OSError("locked new file")
+            return unlink(path, *args, **kwargs)
+
+        def fail_restore(path, destination):
+            if Path(destination) == primary:
+                raise OSError("locked original path")
+            return replace(path, destination)
+
+        with pytest.raises(GifStorageError) as error, repo.stage_gif_import(source, "stand"):
+            if failure == "remove_new":
+                monkeypatch.setattr(Path, "unlink", fail_remove)
+            else:
+                monkeypatch.setattr(Path, "replace", fail_restore)
+            # Do not commit, forcing rollback on normal context exit.
+        if failure == "remove_new":
+            assert primary.read_bytes() == b"original"
+            remaining = repo.list_gifs("stand")
+            assert len(remaining) == 1
+            assert remaining[0].read_bytes() == b"new animation"
+        else:
+            remaining = repo.list_gifs("stand")
+            assert len(remaining) == 1
+            assert remaining[0].read_bytes() == b"original"
+        assert str(remaining[0]) in str(error.value)
+
     def test_add_gif_creates_subfolder(self, tmp_path):
         source = tmp_path / "my_gif.gif"
         source.write_bytes(b"GIF89a")

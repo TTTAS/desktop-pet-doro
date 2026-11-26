@@ -133,3 +133,29 @@ python scripts/repo_map.py --check
 1. 完成素材新增成功但 JSON 保存失敗時的新素材清理、舊單檔遷移回復；此項仍未完成。
 2. 驗證內建姿勢的視覺偏好是否應跨啟動保留；目前保存自訂姿勢時會排除受保護狀態。
 3. Windows 檔案占用實測與殘留 `.pending-delete` 素材的復原機制。
+
+## 2026-11-27（台北時間，第六輪）：新增素材後保存失敗可回復
+
+- 起始版本：`636b745`，工作樹乾淨。環境從 unavailable 恢復後，已確認相同實例 running／connected。
+- 問題：動作素材新增或由單檔遷移到圖庫後，若 `actions.json` 或 click 顯示狀態保存失敗，程式仍保留新增素材、舊單檔也不會移回原路徑；先複製共用素材再匯入新檔時，第二次複製失敗也會留下第一份複本。
+- 改進：新增 `GifRepository.stage_gif_import()` context manager，記錄本次發布與遷移的檔案；呼叫端確認保存成功才 commit，否則清理本次新增檔案並還原舊單檔。既有 `add_gif()` 包裝此入口並自動確認，維持原 API。`ActionService.add_action_gif()` 以 `ExitStack` 管理一至兩次匯入，失敗時依相反順序回復，共用素材原檔不動。
+- 參考：[Python contextlib 的 ExitStack 與清理註冊範例](https://docs.python.org/3/library/contextlib.html#replacing-any-use-of-try-finally-and-flag-variables)，採用 context manager 控制成功確認與失敗清理，未增加相依套件。
+- 驗證：新增 16 個案例，最初 12 個整合回歸案例在修改前全數失敗。覆蓋兩種 click 動作的空／單檔／多檔／共用素材、兩個顯示狀態保存失敗、第二次複製失敗、呼叫端例外，以及刪除新檔／還原舊檔失敗時仍嘗試另一個回復步驟。相關測試共 **387 passed**。
+- 檢查：Black 26.3.1、Ruff 0.16.8、`git diff --check` 與 repo 地圖檢查通過；新介面與職責已同步更新地圖及 `areas.json`。
+- 邊界：回復是同一程序內同步執行，非跨檔原子交易、斷電恢復或多程序協調。若新檔刪除遭鎖定，完整的新動畫仍可能留在素材池；舊檔還原仍會繼續嘗試，錯誤記錄包含殘留位置。若綁定補償寫入也持續失敗，仍可能需人工修復設定。本次不擴及 `bind_click_gif()` 的舊式單檔覆寫與其他 StateService 素材入口，Windows 實機驗證仍待完成。
+
+### 第六輪驗證重跑
+
+```sh
+cd /workspace/desktop-pet-doro
+PYTHONPATH=. QT_QPA_PLATFORM=offscreen /workspace/.doro-test-venv/bin/python /workspace/.doro-cloud/run_tests.py tests/core/state tests/core/action tests/integration/test_state_lifecycle.py tests/ui/dialogs/test_action_galleries.py tests/ui/components/test_pet_click_animation.py -o addopts= -q
+/workspace/.doro-test-venv/bin/python -m black --check doro_app/core/state/repository.py doro_app/core/action/service.py tests/core/state/test_multi_gif.py tests/ui/dialogs/test_action_galleries.py
+/workspace/.doro-test-venv/bin/python -m ruff check doro_app/core/state/repository.py doro_app/core/action/service.py tests/core/state/test_multi_gif.py tests/ui/dialogs/test_action_galleries.py
+python scripts/repo_map.py --check
+```
+
+### 接續候選（第六輪）
+
+1. 檢查內建姿勢的視覺偏好跨啟動保存，尤其訊息面板開關；目前受保護狀態會被排除保存。
+2. 將相同的可回復匯入入口用於 StateService 素材新增，並檢查舊式單檔覆寫是否需要備份。
+3. Windows 檔案占用實測與殘留暫存素材的可見復原流程。

@@ -136,7 +136,7 @@
       "tests/core/state",
       "tests/integration/test_state_lifecycle.py"
     ],
-    "purpose": "狀態資料、持久化與轉場；外部切換走 StateService。"
+    "purpose": "狀態資料、持久化與轉場；素材支援可回復匯入；外部切換走 StateService。"
   },
   {
     "id": "movement",
@@ -180,7 +180,7 @@
       "tests/core/action",
       "tests/ui/components/test_pet_click_animation.py"
     ],
-    "purpose": "序列化動作、等待完成與取消；管理桌面點擊及 Doro 被點擊的獨立多張素材池與隨機播放；刪除素材先暫存，保存綁定失敗時還原。"
+    "purpose": "序列化動作、等待完成與取消；管理桌面點擊及 Doro 被點擊的獨立多張素材池與隨機播放；新增與刪除素材在保存綁定失敗時回復。"
   },
   {
     "id": "reaction",

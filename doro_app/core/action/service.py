@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import random
 import tempfile
+from contextlib import ExitStack
 from pathlib import Path
 
 from ...utils.logger import get_logger
@@ -315,17 +316,26 @@ class ActionService:
             return False
         existing = self.list_action_gif_paths(action_key)
         try:
-            if not self._gif_repo.list_gifs(key) and existing:
-                primary = self._gif_repo.get_state_storage_path(key)
-                # Canonical single files migrate automatically in add_gif. Older
-                # bindings elsewhere are copied so shared state artwork survives.
-                if existing[0].resolve() != primary.resolve():
-                    self._gif_repo.add_gif(existing[0], key)
-            self._gif_repo.add_gif(source_path, key)
+            with ExitStack() as imports:
+                pending = []
+                if not self._gif_repo.list_gifs(key) and existing:
+                    primary = self._gif_repo.get_state_storage_path(key)
+                    # Copy shared artwork without changing its original file.
+                    if existing[0].resolve() != primary.resolve():
+                        pending.append(
+                            imports.enter_context(self._gif_repo.stage_gif_import(existing[0], key))
+                        )
+                pending.append(
+                    imports.enter_context(self._gif_repo.stage_gif_import(source_path, key))
+                )
+                if not self._sync_action_pool(action_key):
+                    return False
+                for item in pending:
+                    item.commit()
         except (GifNotFoundError, GifStorageError) as exc:
             logger.error(f"Failed to add action GIF: {exc}")
             return False
-        return self._sync_action_pool(action_key)
+        return True
 
     def remove_action_gif(self, action_key: str, filename: str) -> bool:
         """Remove a pool item or detach a legacy binding; never delete shared artwork."""
