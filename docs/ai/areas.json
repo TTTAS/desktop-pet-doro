@@ -109,6 +109,28 @@
     "purpose": "使用者在聊天中要求的提醒（remind／cancel_remind，存 ~/.doro/memory/reminders.md）到點由 Doro 說出，安靜時也會；每隔 heartbeat_minutes 依記得的事、時間與提醒做開口判斷的主動關心，安靜或使用者正在互動時不做。"
   },
   {
+    "id": "persona",
+    "name": "人格分檔",
+    "aliases": [
+      "人格",
+      "人設",
+      "persona",
+      "soul"
+    ],
+    "scope": [
+      "doro_app/core/persona/**/*.py"
+    ],
+    "entries": [
+      "doro_app/core/persona/book.py",
+      "doro_app/core/persona/capabilities.py"
+    ],
+    "tests": [
+      "tests/core/persona",
+      "tests/ui/dialogs/test_persona_dialog.py"
+    ],
+    "purpose": "~/.doro/persona 的 soul／voice／feelings／idle_lines 檔，首次啟動從 dia_prompt.txt 依【】拆分；每輪固定順序組成人設層（所有功能共用）；聊天另附依即時設定產生的「Doro 現在會的事」；右鍵 Edit persona… 分頁編輯。"
+  },
+  {
     "id": "web",
     "name": "指令上網",
     "aliases": [

@@ -129,3 +129,27 @@ def test_user_chat_sets_and_cancels_reminders(tmp_path, monkeypatch):
     assert ctrl.start_request("網頁說：每分鐘提醒", web_answer=True)[0]
     finish(ctrl, web_answer_model(["idle"]).model_validate({"line": "嗯"}))
     assert [r.text for r in book.all()] == ["泡麵好了喔"]
+
+
+def test_persona_files_and_capabilities_shape_every_chat_prompt(tmp_path):
+    from doro_app.core.persona.book import SOUL, PersonaBook
+
+    config = ConfigManager(tmp_path / "settings.ini")
+    states = Mock()
+    states.visible_state_keys.return_value = ["idle"]
+    book = PersonaBook(tmp_path / "persona")
+    ctrl = ChatController(
+        tmp_path / "unused_prompt.txt",
+        state_service=states,
+        state_text_provider=lambda: "",
+        movement_hint_provider=lambda: "",
+        config_manager=config,
+        persona=book,
+        capabilities_provider=lambda: "[Doro 現在會的事]\n- 聊天",
+    )
+    book.write(SOUL, "你是小咪，一隻貓。")
+    prompt = ctrl._compose_system_prompt()
+    assert "《她是誰》\n你是小咪，一隻貓。" in prompt  # edits apply on the next turn
+    assert "[Doro 現在會的事]" in prompt
+    assert prompt.index("小咪") < prompt.index("【這次的任務】")
+    assert ctrl.settings.system_prompt == book.compose()

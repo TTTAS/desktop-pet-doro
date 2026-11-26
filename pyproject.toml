@@ -56,7 +56,7 @@ build-backend = "setuptools.build_meta"
 include = ["doro_app*"]
 
 [tool.setuptools.package-data]
-doro_app = ["**/*.json", "**/*.txt", "**/*.gif", "**/*.apng", "**/*.webp", "**/*.png"]
+doro_app = ["**/*.json", "**/*.txt", "**/*.md", "**/*.gif", "**/*.apng", "**/*.webp", "**/*.png"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -23,6 +23,9 @@ from .core.heartbeat import HeartbeatController, ReminderBook
 from .core.idle_behavior_manager import IdleBehaviorManager
 from .core.memory import MemoryStore
 from .core.movement.manager import MovementManager
+from .core.persona import PersonaBook
+from .core.persona.book import IDLE
+from .core.persona.capabilities import describe_capabilities
 from .core.state import StateService
 from .core.state.transition_player import TransitionPlayer
 from .ui.components.bubble_controller import BubbleConfig, BubbleController
@@ -33,7 +36,6 @@ from .ui.events.mouse_event_handler import MouseEventHandler
 from .ui.helpers import ChatUIHelper
 from .ui.window import DoroWindow
 from .utils.logger import get_logger
-from .utils.paths import COMPANION_PROMPTS_PATH
 
 logger = get_logger(__name__)
 
@@ -137,6 +139,8 @@ class DoroApp:
             deps.memory_dir, enabled=lambda: self._config_manager.chat.memory_enabled
         )
         self._reminders = ReminderBook(deps.memory_dir)
+        # Persona files (ADR 0008); the first start splits the old prompt file.
+        self._persona = PersonaBook(deps.persona_dir, legacy_prompt=self._prompt_file_path)
         self._chat_controller = ChatController(
             self._prompt_file_path,
             state_service=self._state_service,
@@ -147,6 +151,8 @@ class DoroApp:
             a11y_tree_provider=lambda: self._a11y.read_foreground_tree() if self._a11y else "",
             memory=self._memory,
             reminders=self._reminders,
+            persona=self._persona,
+            capabilities_provider=lambda: describe_capabilities(self._config_manager),
         )
         # ─── Automation (Phase 1c) ───────────────────────────────
         # Optional: only constructed if mouse_enabled is True or the env var
@@ -194,7 +200,7 @@ class DoroApp:
             silence=self._on_companion_mode_changed,
         )
         self._idle_behavior = IdleBehaviorManager(
-            companion_file=COMPANION_PROMPTS_PATH,
+            companion_file=self._persona.path(IDLE),
             chat_orchestrator=self._chat_orchestrator,
             movement_manager=self._movement,
             state_service=self._state_service,
@@ -436,6 +442,8 @@ class DoroApp:
             on_interaction=self._interrupt_background_companionship,
             on_history_expanded=self._speech_bubble.set_suppressed,
             memory=self._memory,
+            persona=self._persona,
+            on_persona_saved=self._idle_behavior.reload_lines,
         )
         self._chat_ui = chat_ui
         self._chat_controller.request_failed.connect(chat_ui.request_failed)

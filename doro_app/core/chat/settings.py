@@ -48,11 +48,14 @@ class ChatSettings(QtCore.QObject):
         *,
         config_manager: ConfigManager,
         prompt_path: Path,
+        persona=None,
         parent: QtCore.QObject | None = None,
     ) -> None:
         super().__init__(parent)
         self._config_manager = config_manager
         self._prompt_path = prompt_path
+        # PersonaBook (ADR 0008). Without one, the old single prompt file is used.
+        self._persona = persona
 
         chat = config_manager.chat
         self._server_url = chat.server_url
@@ -161,6 +164,10 @@ class ChatSettings(QtCore.QObject):
 
     @property
     def system_prompt(self) -> str:
+        """The persona layer shared by every feature, re-read each turn so file
+        edits apply to the next message."""
+        if self._persona is not None:
+            return self._persona.compose()
         return self._system_prompt
 
     def update_system_prompt(self, text: str) -> None:

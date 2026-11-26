@@ -8,6 +8,7 @@ from pathlib import Path
 from .core.action import ActionRepository, ActionService
 from .core.memory.store import DEFAULT_MEMORY_DIR
 from .core.movement.repository import MovementRepository
+from .core.persona.book import DEFAULT_PERSONA_DIR
 from .core.state import (
     GifRepository,
     MoveStateRepository,
@@ -44,6 +45,7 @@ class BootstrappedDependencies:
     prompt_file_path: Path
     click_actions_path: Path
     memory_dir: Path = DEFAULT_MEMORY_DIR
+    persona_dir: Path = DEFAULT_PERSONA_DIR
 
 
 def _ensure_directory(path: Path) -> None:

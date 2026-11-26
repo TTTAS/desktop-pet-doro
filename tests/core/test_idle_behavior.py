@@ -306,3 +306,24 @@ def test_short_interval_runs_again_without_resetting_user_idle_time(pet_idle):
     p.idle._on_timer()
     assert p.idle._do_move.call_count == 2
     assert p.options["age"] == 4
+
+
+def test_reload_lines_picks_up_persona_edits(tmp_path, qtbot):
+    from unittest.mock import Mock
+
+    from doro_app.core.idle_behavior_manager import IdleBehaviorManager
+
+    lines = tmp_path / "idle_lines.txt"
+    lines.write_text("舊台詞\n", encoding="utf-8")
+    manager = IdleBehaviorManager(
+        companion_file=lines,
+        chat_orchestrator=Mock(),
+        movement_manager=Mock(),
+        state_service=Mock(),
+        idle_seconds_provider=lambda: 0,
+    )
+    assert manager._lines == ["舊台詞"]
+    lines.write_text("# 註解\n新台詞\n", encoding="utf-8")
+    manager.reload_lines()
+    assert manager._lines == ["新台詞"]
+    manager._timer.stop()

@@ -400,7 +400,7 @@ def build_context_menu_content(
     # Chat submenu
     chat_menu = menu.addMenu("Chat")
 
-    edit_prompt_action = chat_menu.addAction("Edit persona")
+    edit_prompt_action = chat_menu.addAction("Edit persona…")
     edit_prompt_action.triggered.connect(callbacks.edit_chat_prompt)
 
     chat_menu.addAction("記憶…").triggered.connect(callbacks.show_memory)

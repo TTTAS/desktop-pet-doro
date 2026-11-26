@@ -71,21 +71,29 @@ class IdleBehaviorManager(QtCore.QObject):
         self._last_speech = float("-inf")
         self._owned_action = None
         self._owned_movement = None
+        self._companion_file = companion_file
         self._lines = []
-        try:
-            self._lines = list(
-                dict.fromkeys(
-                    line.strip()
-                    for line in companion_file.read_text(encoding="utf-8").splitlines()
-                    if line.strip()
-                )
-            )
-        except (OSError, UnicodeError) as exc:
-            logger.debug("Companion lines unavailable: %s", exc)
+        self.reload_lines()
         self._timer = QtCore.QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.timeout.connect(self._on_timer)
         self._schedule_next()
+
+    def reload_lines(self) -> None:
+        """(Re)read the canned idle lines, e.g. after the persona dialog saved them."""
+        try:
+            text = self._companion_file.read_text(encoding="utf-8")
+        except (OSError, UnicodeError) as exc:
+            logger.debug("Companion lines unavailable: %s", exc)
+            self._lines = []
+            return
+        self._lines = list(
+            dict.fromkeys(
+                line.strip()
+                for line in text.splitlines()
+                if line.strip() and not line.strip().startswith("#")
+            )
+        )
 
     def _schedule_next(self, *, retry: bool = False) -> None:
         if self._quiet():

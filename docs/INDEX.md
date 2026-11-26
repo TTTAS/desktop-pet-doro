@@ -28,6 +28,7 @@
 - [0005：結構化回覆與提示詞分層](adr/0005-structured-llm-replies.md)
 - [0006：本機長期記憶](adr/0006-local-memory.md)
 - [0007：心跳——提醒與主動關心](adr/0007-heartbeat.md)
+- [0008：人格分檔與每輪組裝](adr/0008-persona-files.md)
 
 ## 按需參考
 

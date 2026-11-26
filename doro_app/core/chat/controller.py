@@ -98,6 +98,8 @@ class ChatController(QtCore.QObject):
         memory: MemoryStore | None = None,
         reminders: ReminderBook | None = None,
         clock: Callable[[], datetime] | None = None,
+        persona=None,
+        capabilities_provider: TextProvider | None = None,
         parent: QtCore.QObject | None = None,
     ):
         super().__init__(parent)
@@ -111,6 +113,7 @@ class ChatController(QtCore.QObject):
         self._movement_hint_provider = movement_hint_provider
         self._doro_state_provider: TextProvider = doro_state_provider or (lambda: "")
         self._a11y_tree_provider: TextProvider = a11y_tree_provider or (lambda: "")
+        self._capabilities_provider: TextProvider = capabilities_provider or (lambda: "")
         # Long-term memory; only direct user chat reads it with remember/forget.
         self._memory = memory
         # Reminders the user asks for in chat; fired by HeartbeatController.
@@ -121,6 +124,7 @@ class ChatController(QtCore.QObject):
         self._settings = ChatSettings(
             config_manager=config_manager,
             prompt_path=prompt_path,
+            persona=persona,
             parent=self,
         )
 
@@ -438,6 +442,7 @@ class ChatController(QtCore.QObject):
             )
         task = CHAT_TASK.strip()
         providers = [
+            self._capabilities_provider,
             self._state_text_provider,
             self._movement_hint_provider,
             self._doro_state_provider,

@@ -45,6 +45,8 @@ class ChatUIHelper:
         on_interaction=None,
         on_history_expanded=None,
         memory=None,
+        persona=None,
+        on_persona_saved=None,
     ) -> None:
         self.window = window
         self._core_manager = core_manager
@@ -58,6 +60,8 @@ class ChatUIHelper:
         # Told when the chat history opens/closes (the speech bubble hides meanwhile).
         self._on_history_expanded = on_history_expanded or (lambda _expanded: None)
         self._memory = memory
+        self._persona = persona
+        self._on_persona_saved = on_persona_saved or (lambda: None)
 
     @property
     def _chat(self):
@@ -134,7 +138,12 @@ class ChatUIHelper:
         MemoryDialog(self._memory, self._core_manager.config_manager, parent=self.window).exec()
 
     def edit_chat_prompt(self) -> None:
-        """Edit the chat system prompt."""
+        """Edit the persona: split files when available, else the single prompt."""
+        if self._persona is not None:
+            from ..dialogs.persona_dialog import PersonaDialog
+
+            PersonaDialog(self._persona, self.window, on_saved=self._on_persona_saved).exec()
+            return
         current_prompt = self._chat.settings.system_prompt
 
         text, ok = QtWidgets.QInputDialog.getMultiLineText(
