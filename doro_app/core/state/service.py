@@ -405,17 +405,13 @@ class StateService:
         Update visual configuration for a state.
 
         Returns:
-            True if successful, False if state not found
+            True if saved, False if state not found or saving failed
         """
         state = self._states.get(key)
         if not state:
             return False
 
-        updated = state.with_visual(**visual_changes)
-        self._states.add(updated)
-        self._save_states()
-        self._emit_states_modified()
-        return True
+        return self.update_state(key, visual=state.visual.with_changes(**visual_changes))
 
     def save_states(self) -> bool:
         """Save all states to persistent storage."""
@@ -827,6 +823,9 @@ class StateService:
 
         Returns:
             Updated state or None if not found
+
+        Raises:
+            ConfigSaveError: Saving failed; the original state is retained.
         """
         state = self._states.get(key)
         if not state:
@@ -834,10 +833,14 @@ class StateService:
 
         updated = state.with_visual(**visual_changes)
         self._states.add(updated)
-        self._state_repo.save_all(
-            self._states.items(),
-            set(self._states.protected_keys()),
-        )
+        try:
+            self._state_repo.save_all(
+                self._states.items(),
+                set(self._states.protected_keys()),
+            )
+        except ConfigSaveError:
+            self._states.add(state)
+            raise
 
         # If this is current state, emit change event
         if self._states.current_key() == normalize_state_key(key) and self.on_state_changed:

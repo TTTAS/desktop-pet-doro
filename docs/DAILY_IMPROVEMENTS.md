@@ -107,3 +107,29 @@ python scripts/repo_map.py --check
 1. 素材新增完成但設定保存失敗時，回復新素材與舊單檔遷移；目前只補償綁定，素材池仍可能保留新增項目。
 2. `StateService.update_visual_config()` 仍忽略保存結果；檢查姿勢設定介面的保存失敗提示與重試。
 3. Windows 檔案占用實測與殘留 `.pending-delete` 素材的復原機制。
+
+## 2026-11-26（台北時間，第五輪）：訊息面板保存失敗可辨識、可重試
+
+- 起始版本：`9afec82`，工作樹乾淨。本輪開始時環境一度回報 unavailable，隨後恢復；Cloud Environment 狀態確認為同一實例 running／connected，既有本機提交與測試環境完整保留。
+- 選題：接續第四輪候選中的視覺設定錯誤回報。`update_visual_config()` 仍忽略保存失敗，導致訊息面板開關在寫入失敗時照樣切換；另一個 `update_state_visual()` 雖拋出保存錯誤，卻留下未保存的記憶體變更。
+- 改進：布林介面共用已有回復邏輯的 `update_state()`；舊版回傳 State 的介面在保存錯誤時還原原值並維持拋出 `ConfigSaveError` 的契約。失敗時不發成功事件。應用層保留訊息面板原顯示方式，提示使用者檢查儲存空間、寫入權限並從選單重試，成功操作不新增提示。
+- 參考：[KDE HIG：Communicating status changes](https://develop.kde.org/hig/components/assistance/message/) 建議避免無聲失敗，使用一般語言說明問題與可採取的下一步；沿用專案的 Qt 錯誤提示元件。
+- 驗證：新增 4 個案例，修正前全數失敗；涵蓋兩個視覺更新入口的回復與事件抑制，以及顯示／隱藏兩種方向的應用層保存失敗、磁碟原值、提示與成功重試。相關狀態、動作、圖庫、生命週期及完整應用接線測試共 **374 passed**。
+- 檢查：Black 26.3.1、Ruff 0.16.8、`git diff --check` 及 repo 地圖檢查通過。未改公開簽名與來源模組，不需重建地圖。
+- 邊界：UI 測試在 Linux offscreen 執行，錯誤提示使用攔截方式驗證文字與父視窗，未做 Windows 實機視覺驗證。本次處理保存失敗，不變更內建／受保護狀態的持久化規則。
+
+### 第五輪驗證重跑
+
+```sh
+cd /workspace/desktop-pet-doro
+PYTHONPATH=. QT_QPA_PLATFORM=offscreen /workspace/.doro-test-venv/bin/python /workspace/.doro-cloud/run_tests.py tests/core/state tests/core/action tests/integration/test_state_lifecycle.py tests/ui/components/test_pet_click_animation.py tests/ui/dialogs/test_action_galleries.py tests/ui/test_bubble_save_failure.py tests/ui/test_companion_app.py -o addopts= -q
+/workspace/.doro-test-venv/bin/python -m black --check doro_app/core/state/service.py doro_app/app.py tests/core/state/test_service.py tests/ui/test_bubble_save_failure.py
+/workspace/.doro-test-venv/bin/python -m ruff check doro_app/core/state/service.py doro_app/app.py tests/core/state/test_service.py tests/ui/test_bubble_save_failure.py
+python scripts/repo_map.py --check
+```
+
+### 接續候選（第五輪）
+
+1. 完成素材新增成功但 JSON 保存失敗時的新素材清理、舊單檔遷移回復；此項仍未完成。
+2. 驗證內建姿勢的視覺偏好是否應跨啟動保留；目前保存自訂姿勢時會排除受保護狀態。
+3. Windows 檔案占用實測與殘留 `.pending-delete` 素材的復原機制。

@@ -365,6 +365,13 @@ class DoroApp:
         """Handle bubble toggle from UI — delegates to StateController + BubbleController."""
         if self._state_controller.toggle_bubble_visibility(state_key, checked):
             self._bubble_controller.set_visible(checked)
+        else:
+            QtWidgets.QMessageBox.warning(
+                self.window,
+                "無法儲存設定",
+                "訊息面板設定未儲存，已保留原本的顯示方式。\n"
+                "請確認磁碟空間與資料夾寫入權限後，再從選單重試。",
+            )
 
     def _connect_ui_controllers(self):
         """Connect UI controllers to Window and wire all UI-layer dependencies."""
