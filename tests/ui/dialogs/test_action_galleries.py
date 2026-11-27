@@ -10,10 +10,11 @@ from PySide6 import QtWidgets
 from doro_app.core.action.repository import ActionRepository
 from doro_app.core.action.service import ActionService
 from doro_app.core.exceptions import ConfigSaveError, GifStorageError
-from doro_app.core.state import GifRepository, Transition
+from doro_app.core.state import GifRepository, StateRepository, Transition
 from doro_app.ui.dialogs.move_state.edit_dialog import EditMoveStateDialog
 from doro_app.ui.dialogs.move_state.manager_dialog import MoveStateManagerDialog
 from doro_app.ui.dialogs.state.gif_gallery_dialog import GifGalleryDialog
+from doro_app.ui.dialogs.state.manager_dialog import StateManagerDialog
 
 
 @pytest.fixture
@@ -414,6 +415,55 @@ def test_add_editor_uses_multi_gallery(qtbot, gallery_services, key, monkeypatch
     editor.manage_gifs_btn.click()
     assert editor.gif_status_label.text() == "2 GIF(s)"
     editor.reject()
+
+
+@pytest.mark.parametrize("failure", ["settings", "copy"])
+def test_pose_gallery_reports_failure_restores_preview_and_retries(
+    qtbot, gallery_services, temp_state_file, monkeypatch, failure
+):
+    state, _, _, sources = gallery_services
+    assert state.set_gif("rest", sources[0])
+    original = state.get_state("rest")
+    original_path = state.get_gif_path("rest")
+    saved = temp_state_file.read_bytes()
+    manager = StateManagerDialog(state)
+    qtbot.addWidget(manager)
+    warnings = []
+    monkeypatch.setattr(QtWidgets.QMessageBox, "warning", lambda *args: warnings.append(args[2]))
+    monkeypatch.setattr(
+        QtWidgets.QFileDialog, "getOpenFileNames", lambda *a, **kw: ([str(sources[1])], "")
+    )
+
+    def accept_import(dialog):
+        dialog._on_add()
+        dialog.accept()
+        return dialog.result()
+
+    monkeypatch.setattr(GifGalleryDialog, "exec", accept_import)
+
+    def fail_save(*args, **kwargs):
+        raise ConfigSaveError(str(temp_state_file), "disk full")
+
+    def fail_copy(*args, **kwargs):
+        raise OSError("copy failed")
+
+    with monkeypatch.context() as patch:
+        if failure == "settings":
+            patch.setattr(StateRepository, "save_all", fail_save)
+        else:
+            patch.setattr(shutil, "copy2", fail_copy)
+        manager._on_edit_gif("rest")
+    assert len(warnings) == 1
+    assert sources[1].name in warnings[0]
+    assert state.get_state("rest") == original
+    assert original_path.read_bytes() == sources[0].read_bytes()
+    assert temp_state_file.read_bytes() == saved
+    assert next(c for c in manager._cards if c._key == "rest")._gif_paths == [original_path]
+    warnings.clear()
+    manager._on_edit_gif("rest")
+    assert warnings == []
+    assert len(next(c for c in manager._cards if c._key == "rest")._gif_paths) == 2
+    manager.close()
 
 
 def test_movement_preserves_legacy_asset_and_replacement_does_not_revive_it(gallery_services):

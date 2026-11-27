@@ -461,15 +461,6 @@ class TestStateServiceMultiGif:
 
         assert result == Path("/fake/stand.gif")
 
-    def test_add_gif_delegates_to_manager(self, state_service_with_mocks, mock_gif_repo):
-        state_service_with_mocks.add_state("stand", "Stand")
-        mock_gif_repo.add_gif.return_value = "stand/stand_1.gif"
-
-        result = state_service_with_mocks.add_gif("stand", Path("/source.gif"))
-
-        assert result is True
-        mock_gif_repo.add_gif.assert_called_once()
-
     def test_add_gif_returns_false_for_missing_state(self, state_service_with_mocks):
         result = state_service_with_mocks.add_gif("nonexistent", Path("/source.gif"))
         assert result is False

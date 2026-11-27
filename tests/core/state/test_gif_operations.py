@@ -197,7 +197,7 @@ class TestGifStorageErrorHandling:
     ):
         """add_gif returns False when the repo raises during the copy."""
         state_service_with_mocks.add_state("happy", "Happy")
-        mock_gif_repo.add_gif.side_effect = GifStorageError("copy failed")
+        mock_gif_repo.stage_gif_import.side_effect = GifStorageError("copy failed")
 
         result = state_service_with_mocks.add_gif("happy", Path("/src.gif"))
 

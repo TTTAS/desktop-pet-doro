@@ -298,7 +298,7 @@ class StateManagerDialog(FramelessDialog):
             self._populate()
 
     def _on_edit_gif(self, state_key: str):
-        from .gif_gallery_dialog import GifGalleryDialog
+        from .gif_gallery_dialog import GifGalleryDialog, apply_gallery_changes
 
         state = self.service.get_state(state_key)
         if not state:
@@ -324,12 +324,13 @@ class StateManagerDialog(FramelessDialog):
         # GifPlayer), which keeps the files open and would block the unlink
         # below on Windows (WinError 32). Release those handles before touching
         # the files; _populate() at the end rebuilds the previews afresh.
-        self._gif_player.clear()
-
-        for filename in dialog.removed_filenames:
-            self.service.remove_gif(state_key, filename)
-        for path in dialog.added_paths:
-            self.service.add_gif(state_key, path)
+        apply_gallery_changes(
+            dialog,
+            self,
+            self._gif_player.clear,
+            lambda filename: self.service.remove_gif(state_key, filename),
+            lambda path: self.service.add_gif(state_key, path),
+        )
 
         self._populate()
 

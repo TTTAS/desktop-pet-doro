@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import random
 from collections.abc import Callable
+from contextlib import ExitStack
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -911,34 +912,52 @@ class StateService:
 
         Returns:
             True if successful
+
+        Raises:
+            ConfigSaveError: Settings could not be saved; the import is rolled back.
         """
         state = self._states.get(state_key)
         if not state:
             return False
 
-        # Preserve legacy movement/bound artwork too, not just {key}.gif.
-        pool_prefix = self._gif_repo.sanitize_filename(state_key) + "/"
-        was_pool = bool(state.gif_id and state.gif_id.replace("\\", "/").startswith(pool_prefix))
-        if not was_pool and not self._gif_repo.list_gifs(state_key):
-            existing = self.get_gif_path(state_key)
-            primary = self._gif_repo.get_state_storage_path(state_key)
-            if (
-                existing
-                and existing.resolve() != primary.resolve()
-                and not self._add_gif(self._gif_repo, existing, state_key)
-            ):
-                return False
-        resource_id = self._add_gif(self._gif_repo, gif_path, state_key)
-        if not resource_id:
-            return False
+        try:
+            with ExitStack() as imports:
+                pending = []
+                # Preserve legacy movement/bound artwork too, not just {key}.gif.
+                pool_prefix = self._gif_repo.sanitize_filename(state_key) + "/"
+                was_pool = bool(
+                    state.gif_id and state.gif_id.replace("\\", "/").startswith(pool_prefix)
+                )
+                if not was_pool and not self._gif_repo.list_gifs(state_key):
+                    existing = self.get_gif_path(state_key)
+                    primary = self._gif_repo.get_state_storage_path(state_key)
+                    if existing and existing.resolve() != primary.resolve():
+                        pending.append(
+                            imports.enter_context(
+                                self._gif_repo.stage_gif_import(existing, state_key)
+                            )
+                        )
+                incoming = imports.enter_context(
+                    self._gif_repo.stage_gif_import(gif_path, state_key)
+                )
+                pending.append(incoming)
 
-        # Always update gif_id — handles both initial set and stale ref after migration
-        updated = state.with_changes(gif_id=resource_id)
-        self._states.add(updated)
-        self._state_repo.save_all(
-            self._states.items(),
-            set(self._states.protected_keys()),
-        )
+                # Keep both imports reversible until the binding has been saved.
+                updated = state.with_changes(gif_id=incoming.resource_id)
+                self._states.add(updated)
+                try:
+                    self._state_repo.save_all(
+                        self._states.items(),
+                        set(self._states.protected_keys()),
+                    )
+                except ConfigSaveError:
+                    self._states.add(state)
+                    raise
+                for item in pending:
+                    item.commit()
+        except (GifNotFoundError, GifStorageError) as exc:
+            logger.error(f"Failed to add GIF for '{state_key}': {exc}")
+            return False
 
         return True
 

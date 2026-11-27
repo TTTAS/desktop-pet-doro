@@ -185,3 +185,29 @@ python scripts/repo_map.py --check
 1. 將可回復匯入用於 StateService 素材新增；檢查舊式單檔覆寫是否需要備份。
 2. Windows 檔案占用實測與殘留暫存素材的可見復原流程。
 3. 檢查視覺設定其他操作入口，是否仍有錯誤未回報或取消後殘留變更的流程。
+
+## 2026-11-28（台北時間，第八輪）：姿勢素材匯入失敗可回復並提示
+
+- 起始版本：`4fd42dd`，工作樹乾淨，前次本機提交完整保留。接續第七輪第一項：`StateService.add_gif()` 匯入後若設定保存失敗，新動畫與錯誤綁定仍留在記憶體／素材池，舊單檔也已移走；複製共用或走路素材後第二次匯入失敗，則留下第一次複本。
+- 改進：沿用 `GifRepository.stage_gif_import()` 與 `ExitStack`，將既有共用動畫複製及新動畫匯入視為同一次可回復操作。綁定保存成功才確認所有匯入；保存失敗先恢復原 State，再依相反順序清除新增檔、還原舊單檔。共用原檔保持完整。沿用既有錯誤契約：素材錯誤回傳 False，設定錯誤拋出 `ConfigSaveError`。
+- 使用者流程：姿勢管理視窗原先忽略 False、也未攔截設定錯誤；現在接上既有 `apply_gallery_changes()`，列出未成功的檔案，重新載入卡片預覽，允許重試，並保留取消時的預覽清理。
+- 參考：[Django #31201：交易回復後上傳檔案仍殘留](https://code.djangoproject.com/ticket/31201)、[Django #6456：回復交易後檔案遭刪除造成資料遺失](https://code.djangoproject.com/ticket/6456)。這些案例顯示設定／資料交易不會自動保護外部檔案；Doro 採用已知本次匯入清單做同步回復，避免廣泛刪除共用素材。
+- 驗證：新增 11 個服務層案例（修改前 8 個失敗、3 個既有複製回復案例通過）及 2 個 Qt 圖庫錯誤提示／預覽／重試案例（接線前皆失敗）。覆蓋空／單檔／多檔／共用／走路素材池、設定保存失敗、部分複製失敗、選原單檔作為來源，以及成功重試。以真實檔案驗證取代一個僅檢查舊委派方法的測試，並調整另一個儲存錯誤 mock 的入口。相關測試共 **412 passed**。
+- 檢查：Black、Ruff、`git diff --check` 與 repo 地圖檢查通過；功能職責與地圖已同步。
+- 邊界：回復限定單次 `add_gif()`，不是整個圖庫多項增刪的原子交易，也不處理程序中止／斷電。Windows 鎖檔仍可能阻止清理或還原，此時既有 repository 會記錄殘留位置並回報錯誤；尚未做 Windows 實機驗證。`set_gif()` 的單檔覆寫、素材工廠及新增姿勢對話框的完整錯誤提示仍待處理。
+
+### 第八輪驗證重跑
+
+```sh
+cd /workspace/desktop-pet-doro
+PYTHONPATH=. QT_QPA_PLATFORM=offscreen /workspace/.doro-test-venv/bin/python /workspace/.doro-cloud/run_tests.py tests/core/state tests/core/action tests/integration/test_state_lifecycle.py tests/ui/dialogs/test_action_galleries.py tests/ui/components/test_pet_click_animation.py tests/ui/test_bubble_save_failure.py tests/ui/test_companion_app.py -o addopts= -q
+/workspace/.doro-test-venv/bin/python -m black --check doro_app/core/state/service.py doro_app/ui/dialogs/state/manager_dialog.py tests/core/state/test_gif_import_rollback.py tests/core/state/test_gif_operations.py tests/core/state/test_multi_gif.py tests/ui/dialogs/test_action_galleries.py
+/workspace/.doro-test-venv/bin/python -m ruff check doro_app/core/state/service.py doro_app/ui/dialogs/state/manager_dialog.py tests/core/state/test_gif_import_rollback.py tests/core/state/test_gif_operations.py tests/core/state/test_multi_gif.py tests/ui/dialogs/test_action_galleries.py
+python scripts/repo_map.py --check
+```
+
+### 接續候選（第八輪）
+
+1. `set_gif()` 與 `store_gif()` 舊式單檔覆寫需備份／暫存；設定失敗時原檔目前無法還原。
+2. 素材工廠 `_import_selected()` 只捕捉 OSError／ValueError，未處理 ConfigSaveError；新增姿勢多檔匯入也忽略 False。補上可辨識的部分成功與重試流程。
+3. Windows 檔案占用實測與殘留暫存素材的可見復原流程。
