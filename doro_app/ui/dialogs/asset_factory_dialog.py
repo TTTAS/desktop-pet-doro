@@ -21,6 +21,7 @@ from ...core.gif_factory.output import (
     DoroSpec,
     apply_doro_layout,
     body_bounds,
+    frame_body_box,
     pose_for_height,
     save_image,
 )
@@ -487,15 +488,16 @@ class AssetFactoryDialog(FramelessDialog):
         def operation(job):
             rgba = remove_background(image, options)
             if spec is None:
-                return rgba, None
+                return rgba, None, False
+            shadow = frame_body_box(rgba)[1]
             placed, layout = _place_frame(frames, rgba, options, spec)
             reference, reference_height = _load_doro_reference()
             scale = spec.body_height / reference_height if reference_height else 1.0
             preview = overlay_doro_reference(placed, reference, spec.foot_y, reference_scale=scale)
-            return preview, layout
+            return preview, layout, shadow
 
         def completed(result):
-            rgba, layout = result
+            rgba, layout, shadow = result
             small, _ = fit_within(rgba, 250)
             self.preview.setPixmap(_pixmap(composite_on_checker(small)))
             if spec is None:
@@ -506,6 +508,8 @@ class AssetFactoryDialog(FramelessDialog):
                 notes.append("大小以目前這格估算，整支輸出時會以全部影格重算")
             elif layout is not None and layout.clipped_frames:
                 notes.append(f"有 {layout.clipped_frames} 格動作超出畫布，輸出時會被裁掉")
+            if shadow:
+                notes.append("腳下半透明的影子不算腳底；不準時可在陪伴設定用腳底校正")
             suffix = "（" + "；".join(notes) + "）" if notes else ""
             self.status.setText(f"預覽完成：淡色為同身高的參考 Doro、紅線為腳底{suffix}。")
 

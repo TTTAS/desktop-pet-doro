@@ -21,6 +21,13 @@ _GIF_TRANSPARENT_INDEX = 255
 # alpha 低於這個值當成背景殘渣,不算進角色範圍(AI 去背常留下很淡的雜點)。
 _BODY_ALPHA_THRESHOLD = 32
 
+# 腳底偵測(素材計畫「下一步 2」):分開的小雜點不算角色;腳底下只有半透明的一段
+# (軟影子、光暈)不算腳。
+_SPECK_MIN_PIXELS = 8
+_SPECK_FRACTION = 0.005
+_SOLID_ALPHA_THRESHOLD = 160
+_SHADOW_MIN_ROWS = 3
+
 Box = tuple[int, int, int, int]
 
 
@@ -80,9 +87,57 @@ class DoroLayout:
     clipped_frames: int  # 有幾格的角色超出畫布、被裁切
 
 
+def _drop_specks(mask: np.ndarray) -> np.ndarray:
+    """拿掉跟角色本體分開的小雜點(去背殘渣、特效小點),只留夠大的連通區塊。
+
+    門檻是「總實心面積的 0.5%,至少 8 像素」:小到不可能是身體一部分的才丟,
+    分開的手、尾巴、飾品通常都比這大。沒有 OpenCV 時原樣返回。
+    """
+    try:
+        import cv2
+    except ImportError:  # pragma: no cover - factory extra 會裝 opencv
+        return mask
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(mask.astype(np.uint8), 8)
+    if count <= 2:  # 背景 + 一塊(或全空)
+        return mask
+    areas = stats[1:, cv2.CC_STAT_AREA]
+    floor = max(_SPECK_MIN_PIXELS, int(areas.sum() * _SPECK_FRACTION))
+    keep = np.zeros(count, dtype=bool)
+    keep[1:] = areas >= floor
+    if not keep.any():
+        keep[1 + int(areas.argmax())] = True
+    return keep[labels]
+
+
+def frame_body_box(frame: Image.Image) -> tuple[Box | None, bool]:
+    """單格角色範圍,以及是否把底下的半透明影子排除在腳底之外。
+
+    - 先用 alpha 門檻去掉很淡的殘渣,再丟掉分開的小雜點。
+    - 腳底:如果最下面一段只有半透明像素(典型的軟影子、光暈),腳底改用不透明部分的
+      最下緣;只差 1～3 像素的反鋸齒邊緣不算影子。
+    """
+    alpha = np.asarray(frame.convert("RGBA").getchannel("A"))
+    mask = _drop_specks(alpha >= _BODY_ALPHA_THRESHOLD)
+    rows = np.flatnonzero(mask.any(axis=1))
+    if rows.size == 0:
+        return None, False
+    cols = np.flatnonzero(mask.any(axis=0))
+    left, top, right, bottom = int(cols[0]), int(rows[0]), int(cols[-1]) + 1, int(rows[-1]) + 1
+    solid_rows = np.flatnonzero((mask & (alpha >= _SOLID_ALPHA_THRESHOLD)).any(axis=1))
+    shadow = False
+    if solid_rows.size and bottom - (int(solid_rows[-1]) + 1) > _SHADOW_MIN_ROWS:
+        bottom = int(solid_rows[-1]) + 1
+        shadow = True
+    return (left, top, right, bottom), shadow
+
+
 def _frame_box(frame: Image.Image) -> Box | None:
-    alpha = frame.convert("RGBA").getchannel("A")
-    return alpha.point(lambda a: 255 if a >= _BODY_ALPHA_THRESHOLD else 0).getbbox()
+    return frame_body_box(frame)[0]
+
+
+def ignored_ground_shadow(frames: list[Image.Image]) -> bool:
+    """有任何一格把半透明影子排除在腳底之外(給預覽狀態列說明用)。"""
+    return any(frame_body_box(f)[1] for f in frames)
 
 
 def body_bounds(frames: list[Image.Image]) -> Box | None:

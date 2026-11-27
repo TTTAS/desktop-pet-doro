@@ -456,3 +456,46 @@ def test_pose_presets_are_valid_specs_and_round_trip():
         DoroSpec(body_height=height)  # must not raise
         assert pose_for_height(height) == pose
     assert pose_for_height(133) is None
+
+
+def test_isolated_specks_do_not_move_the_foot_line():
+    from doro_app.core.gif_factory.output import frame_body_box
+
+    frame = Image.new("RGBA", (100, 100), (0, 0, 0, 0))
+    frame.paste((0, 0, 255, 255), (30, 10, 70, 80))  # body
+    frame.paste((255, 255, 255, 255), (5, 95, 7, 97))  # 2×2 leftover speck near the floor
+    frame.paste((255, 255, 255, 255), (90, 2, 92, 4))  # speck above the head
+    assert frame_body_box(frame) == ((30, 10, 70, 80), False)
+
+
+def test_detached_but_real_parts_are_kept():
+    from doro_app.core.gif_factory.output import frame_body_box
+
+    frame = Image.new("RGBA", (100, 100), (0, 0, 0, 0))
+    frame.paste((0, 0, 255, 255), (30, 10, 70, 80))
+    frame.paste((0, 0, 255, 255), (75, 40, 85, 55))  # separate hand: 150 px, well above 0.5%
+    assert frame_body_box(frame)[0] == (30, 10, 85, 80)
+
+
+def test_soft_ground_shadow_is_not_the_foot():
+    from doro_app.core.gif_factory.output import frame_body_box, ignored_ground_shadow
+
+    frame = Image.new("RGBA", (100, 100), (0, 0, 0, 0))
+    frame.paste((0, 0, 255, 255), (30, 10, 70, 80))
+    frame.paste((0, 0, 0, 90), (20, 80, 80, 88))  # soft shadow touching the feet
+    box, shadow = frame_body_box(frame)
+    assert box == (20, 10, 80, 80) and shadow
+    assert ignored_ground_shadow([frame])
+    # The layout stands on the real feet, not the shadow's bottom edge.
+    placed = fit_to_doro([frame], DoroSpec(body_height=140))[0]
+    solid = placed.getchannel("A").point(lambda a: 255 if a >= 160 else 0).getbbox()
+    assert solid[3] == DoroSpec().foot_y
+
+
+def test_antialiased_edge_is_not_mistaken_for_a_shadow():
+    from doro_app.core.gif_factory.output import frame_body_box
+
+    frame = Image.new("RGBA", (100, 100), (0, 0, 0, 0))
+    frame.paste((0, 0, 255, 255), (30, 10, 70, 80))
+    frame.paste((0, 0, 255, 100), (30, 80, 70, 82))  # 2 soft rows of edge
+    assert frame_body_box(frame) == ((30, 10, 70, 82), False)
