@@ -136,7 +136,7 @@
       "tests/core/state",
       "tests/integration/test_state_lifecycle.py"
     ],
-    "purpose": "狀態資料、持久化與轉場；素材支援可回復匯入；外部切換走 StateService。"
+    "purpose": "狀態資料、持久化與轉場；內建姿勢保存視覺偏好覆寫；素材支援可回復匯入；外部切換走 StateService。"
   },
   {
     "id": "movement",

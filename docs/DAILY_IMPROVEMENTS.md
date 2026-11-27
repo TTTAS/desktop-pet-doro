@@ -159,3 +159,29 @@ python scripts/repo_map.py --check
 1. 檢查內建姿勢的視覺偏好跨啟動保存，尤其訊息面板開關；目前受保護狀態會被排除保存。
 2. 將相同的可回復匯入入口用於 StateService 素材新增，並檢查舊式單檔覆寫是否需要備份。
 3. Windows 檔案占用實測與殘留暫存素材的可見復原流程。
+
+## 2026-11-27（台北時間 20:00 排程，第七輪）：內建姿勢保留視覺偏好
+
+- 起始版本：`0f6c019`，工作樹乾淨。接續第六輪第一項：待機、走路、點擊等受保護姿勢在修改視覺偏好時雖回報成功，卻被設定儲存邏輯排除，重開後訊息面板開關及透明度等偏好遺失。
+- 改進：沿用 `states.json` 的原子保存，在各內建姿勢項目以 `_builtin_visual: true` 標記並只保存不同於預設值的視覺欄位；不保存其名稱、GIF 綁定或保護／隱藏身分。啟動時先建立內建姿勢，再套用偏好；動作系統稍後建立的隱藏姿勢也會取得偏好。自訂姿勢維持原格式。
+- 延後註冊的動作偏好由 repository 保留，避免啟動途中其他保存操作將其清掉。恢復預設值會移除該覆寫；刪除最後一個自訂姿勢不會刪掉內建偏好。保存失敗時不更新 repository 快取，沿用服務層原有的記憶體回復。
+- 參考：[VS Code 的 Settings precedence](https://code.visualstudio.com/docs/configure/settings#settings-precedence)：使用者設定覆寫預設設定。本輪採用同樣的分層概念，讓內建身分繼續由程式建立、只持久化使用者視覺差異。
+- 驗證：新增 10 個案例，最初 7 個案例中 6 個在修改前失敗、舊格式相容案例通過。涵蓋四種內建姿勢跨啟動、自訂姿勢刪除與重設、保存／刪檔失敗後回復及重試、延後動作註冊、預設 GIF、由 movements.json 建立的移動姿勢及保護／隱藏屬性。相關狀態、動作、圖庫、生命週期及完整應用接線測試共 **400 passed**。
+- 檢查：Black 26.3.1、Ruff 0.16.8、`git diff --check` 與 repo 地圖檢查通過；新增的 `get_builtin_visuals()` 公開介面及職責已同步地圖。
+- 邊界：此輪保存的是視覺設定，不擴及內建姿勢的名稱與 GIF 持久化規則；既有遺失的偏好需重新設定一次。新格式可讀取舊自訂姿勢檔，但未實作降版遷移；舊版程式不認得覆寫標記。測試在 Linux offscreen 執行，Windows 實機驗證仍待完成。
+
+### 第七輪驗證重跑
+
+```sh
+cd /workspace/desktop-pet-doro
+PYTHONPATH=. QT_QPA_PLATFORM=offscreen /workspace/.doro-test-venv/bin/python /workspace/.doro-cloud/run_tests.py tests/core/state tests/core/action tests/integration/test_state_lifecycle.py tests/ui/dialogs/test_action_galleries.py tests/ui/components/test_pet_click_animation.py tests/ui/test_bubble_save_failure.py tests/ui/test_companion_app.py -o addopts= -q
+/workspace/.doro-test-venv/bin/python -m black --check doro_app/core/state/repository.py doro_app/core/state/service.py tests/conftest.py tests/core/state/test_builtin_visual_persistence.py
+/workspace/.doro-test-venv/bin/python -m ruff check doro_app/core/state/repository.py doro_app/core/state/service.py tests/conftest.py tests/core/state/test_builtin_visual_persistence.py
+python scripts/repo_map.py --check
+```
+
+### 接續候選（第七輪）
+
+1. 將可回復匯入用於 StateService 素材新增；檢查舊式單檔覆寫是否需要備份。
+2. Windows 檔案占用實測與殘留暫存素材的可見復原流程。
+3. 檢查視覺設定其他操作入口，是否仍有錯誤未回報或取消後殘留變更的流程。

@@ -8,7 +8,7 @@ import shutil
 import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -462,6 +462,15 @@ class StateRepository:
 
     def __init__(self, config_path: Path):
         self.config_path = config_path
+        self._builtin_visuals: dict[str, VisualConfig] = {}
+
+    def get_builtin_visuals(self) -> dict[str, VisualConfig]:
+        """Return built-in preferences from the last successful load/save.
+
+        Call load_all() first when opening a repository. These preferences
+        overlay runtime-built states; they must not create custom states.
+        """
+        return dict(self._builtin_visuals)
 
     def load_all(self) -> dict[str, State]:
         """
@@ -475,6 +484,7 @@ class StateRepository:
         """
         if not self.config_path.is_file():
             logger.debug(f"No state config file found at {self.config_path}")
+            self._builtin_visuals = {}
             return {}
 
         try:
@@ -490,53 +500,70 @@ class StateRepository:
 
         if not isinstance(data, dict):
             logger.error(f"State config is not a dict: {type(data)}")
+            self._builtin_visuals = {}
             return {}
 
         states = {}
+        builtin_visuals = {}
         for key, value in data.items():
             if not isinstance(value, dict):
                 logger.warning(f"Skipping invalid state entry '{key}': not a dict")
                 continue
             try:
                 state = self._from_dict(key, value)
-                states[key] = state
+                if value.get("_builtin_visual") is True:
+                    builtin_visuals[key] = state.visual
+                else:
+                    states[key] = state
             except (KeyError, ValueError, TypeError) as e:
                 logger.warning(f"Failed to parse state '{key}': {e}")
                 continue
 
+        self._builtin_visuals = builtin_visuals
         logger.info(f"Loaded {len(states)} custom states")
         return states
 
     def save_all(self, states: dict[str, State], protected_keys: set[str]) -> None:
         """
-        Save custom states to JSON.
+        Save custom states and built-in visual overrides in one atomic write.
 
         Args:
             states: All states
-            protected_keys: Keys to exclude from save (built-in states)
+            protected_keys: Built-in states (save only non-default visual fields)
 
         Raises:
             ConfigSaveError: Failed to save config file
         """
-        # Only save custom states
         custom_states = {
             key: self._to_dict(state) for key, state in states.items() if key not in protected_keys
         }
+        # Preserve preferences for dynamic built-ins not registered yet.
+        builtin_visuals = {
+            key: visual for key, visual in self._builtin_visuals.items() if key not in states
+        }
+        defaults = asdict(VisualConfig())
+        for key in protected_keys:
+            if key in states and states[key].visual != VisualConfig():
+                builtin_visuals[key] = states[key].visual
+        for key, visual in builtin_visuals.items():
+            overrides = {k: v for k, v in asdict(visual).items() if v != defaults[k]}
+            custom_states[key] = {"_builtin_visual": True, **overrides}
 
         try:
             if custom_states:
                 self.config_path.parent.mkdir(parents=True, exist_ok=True)
                 content = json.dumps(custom_states, indent=2, ensure_ascii=False)
                 write_text_atomically(self.config_path, content)
-                logger.info(f"Saved {len(custom_states)} custom states to {self.config_path}")
+                logger.info(f"Saved {len(custom_states)} state settings to {self.config_path}")
             else:
-                # No custom states, remove file
+                # No custom states or visual overrides, remove file.
                 if self.config_path.exists():
                     self.config_path.unlink()
                     logger.info(f"Removed empty state config {self.config_path}")
         except OSError as e:
             logger.error(f"Failed to save states to {self.config_path}: {e}")
             raise ConfigSaveError(str(self.config_path), str(e))
+        self._builtin_visuals = builtin_visuals
 
     def _to_dict(self, state: State) -> dict[str, Any]:
         """Convert State to JSON-serializable dict."""

@@ -370,6 +370,9 @@ class StateService:
         existing = self._states.get(key)
         if existing is None:
             new_state = State(key=key, label=label, name_tag="doro", gif_id=gif_id)
+            visual = self._state_repo.get_builtin_visuals().get(key)
+            if visual is not None:
+                new_state = new_state.with_changes(visual=visual)
             self._states.add(new_state)
         elif gif_id is not None and existing.gif_id != gif_id:
             self._states.add(existing.with_changes(gif_id=gif_id))
@@ -478,6 +481,12 @@ class StateService:
 
         # Ensure movement states from movements.json exist
         self._ensure_movement_states()
+
+        # Apply preferences only after built-ins have their runtime identity.
+        for key, visual in self._state_repo.get_builtin_visuals().items():
+            state = self._states.get(key)
+            if state is not None and self._states.is_protected(key):
+                self._states.add(state.with_changes(visual=visual))
 
         # Write initial state list
         self.write_state_list()
