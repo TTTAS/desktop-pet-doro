@@ -155,6 +155,27 @@
     "purpose": "專屬執行緒讀頁、搜尋查證與經確認的網站操作。"
   },
   {
+    "id": "agent",
+    "name": "多步查資料",
+    "aliases": [
+      "代理迴圈",
+      "research",
+      "多步",
+      "agent"
+    ],
+    "scope": [
+      "doro_app/core/agent/**/*.py"
+    ],
+    "entries": [
+      "doro_app/core/agent/research.py",
+      "doro_app/core/agent/runner.py"
+    ],
+    "tests": [
+      "tests/core/agent"
+    ],
+    "purpose": "聊天工具 research 啟動的唯讀迴圈：每步工具決策 read／search／answer（嚴格驗證），網址只能來自使用者原話、搜尋結果或已讀頁面且必須是公開網址，最多 5 步／4 分鐘，提示詞不含記憶與桌面資訊；期間只收「停」，最後以無工具的角色回覆作答。"
+  },
+  {
     "id": "presence",
     "name": "分頁陪伴",
     "aliases": [

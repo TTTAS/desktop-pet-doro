@@ -574,3 +574,76 @@ def test_automatic_chat_cannot_cancel_or_confirm_operation(orchestrator):
     orchestrator._web_runtime.request_cancel.assert_not_called()
     orchestrator._web_runtime.provide_confirm.assert_not_called()
     assert orchestrator._awaiting_confirm
+
+
+class TestResearchTool:
+    """research tool → read-only loop; while it runs only 「停」 gets through (ADR 0009)."""
+
+    def _make(self, mock_controller, mock_movement_manager, mock_state_service, monkeypatch):
+        from doro_app.core.agent.runner import ResearchRunner
+
+        started = []
+        monkeypatch.setattr(
+            ResearchRunner,
+            "start",
+            lambda self, goal, user_text="", **kw: (
+                started.append((goal, user_text, kw)),
+                setattr(self, "_active", True),
+            ),
+        )
+        orch = ChatOrchestrator(
+            controller=mock_controller,
+            movement=mock_movement_manager,
+            state_service=mock_state_service,
+            web_runtime=Mock(),
+        )
+        monkeypatch.setattr(orch, "_make_research_asks", lambda: ("step", "answer"))
+        monkeypatch.setattr(orch, "_build_search_provider", lambda: "search")
+        return orch, started
+
+    def test_research_tool_starts_loop_with_user_words(
+        self, mock_controller, mock_movement_manager, mock_state_service, monkeypatch
+    ):
+        orch, started = self._make(
+            mock_controller, mock_movement_manager, mock_state_service, monkeypatch
+        )
+        orch._last_user_text = "這篇 https://a.example/p 提到的論文在講什麼"
+        shown = orch._on_request_succeeded(
+            reply(line="doro 去查查～", tool={"kind": "research", "goal": "找出論文重點"}), False
+        )
+        assert shown == ""
+        goal, user_text, kw = started[0]
+        assert goal == "找出論文重點" and "https://a.example/p" in user_text
+        assert kw == {"ask_step": "step", "ask_answer": "answer", "search_provider": "search"}
+        assert orch.is_researching and orch.is_web_busy
+
+    def test_only_stop_gets_through_while_researching(
+        self, mock_controller, mock_movement_manager, mock_state_service, monkeypatch
+    ):
+        orch, _ = self._make(
+            mock_controller, mock_movement_manager, mock_state_service, monkeypatch
+        )
+        orch._on_request_succeeded(
+            reply(line="查～", tool={"kind": "research", "goal": "x"}), False
+        )
+        assert orch.send_message("順便幫我訂機票") is False
+        assert "停" in orch.last_send_error
+        mock_controller.start_request.assert_not_called()
+        assert orch.send_message("停") is True
+        assert not orch.is_researching and not orch.is_web_busy
+
+    def test_finished_answer_is_presented_without_tools(
+        self, mock_controller, mock_movement_manager, mock_state_service, monkeypatch
+    ):
+        orch, _ = self._make(
+            mock_controller, mock_movement_manager, mock_state_service, monkeypatch
+        )
+        orch._on_request_succeeded(
+            reply(line="查～", tool={"kind": "research", "goal": "x"}), False
+        )
+        shown = []
+        monkeypatch.setattr(orch, "present_structured_reply", lambda r, **k: shown.append(r))
+        answer = object()
+        orch._on_research_finished(answer)
+        assert shown == [answer]
+        assert not orch.is_web_busy

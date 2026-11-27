@@ -20,6 +20,8 @@ from ...constants import (
 )
 from ...utils.logger import get_logger
 from ...utils.paths import NETWORK_FAIL_MESSAGES_PATH
+from ..agent.research import ANSWER_TASK, RESEARCH_TASK, AgentStep
+from ..agent.runner import ResearchRunner
 from ..llm import (
     LlmTarget,
     ask_structured,
@@ -150,6 +152,8 @@ class ChatOrchestrator(QtCore.QObject):
         self._expect_web_answer = False
         self._presence = None
         self._last_send_error = ""
+        # 多步查資料（ADR 0009）：唯讀迴圈，期間只收「停」。
+        self._research: ResearchRunner | None = None
 
         controller.request_started.connect(self._on_request_started)
         controller.request_succeeded.connect(self._on_request_succeeded)
@@ -176,6 +180,9 @@ class ChatOrchestrator(QtCore.QObject):
     ) -> bool:
         logger.info(f"Sending chat message (auto={is_auto}, silent={silent})")
         self._last_send_error = ""
+
+        if self.is_researching:
+            return self._handle_message_while_researching(user_message, is_auto=is_auto)
 
         # 操作進行中：只收「好/不要」確認與「停/取消」中止，其它一律先擋（隔離規則 Q2）。
         if self._operating:
@@ -379,6 +386,88 @@ class ChatOrchestrator(QtCore.QObject):
         """app 關閉時呼叫：收掉共用瀏覽器與專屬執行緒。"""
         if self._web_runtime is not None:
             self._web_runtime.shutdown()
+
+    # ------------------------------------------------------------------ Research loop (ADR 0009)
+
+    @property
+    def is_researching(self) -> bool:
+        runner = getattr(self, "_research", None)  # tests may skip __init__
+        return runner is not None and runner.active
+
+    def _ensure_research(self) -> ResearchRunner:
+        if self._research is None:
+            self._research = ResearchRunner(runtime=self._ensure_web_runtime())
+            self._research.progress.connect(self._on_research_progress)
+            self._research.finished.connect(self._on_research_finished)
+        return self._research
+
+    def _make_research_asks(self):
+        """Freeze settings on the GUI thread. The loop's prompts hold only the
+        persona, the goal and web data: no memory, reminders or screen (ADR 0009)."""
+        settings = self.settings
+        step_target = LlmTarget.from_settings(
+            settings, max_tokens=max(int(settings.max_tokens), 600)
+        )
+        answer_target = LlmTarget.from_settings(
+            settings, max_tokens=max(int(settings.max_tokens), WEB_ANSWER_MAX_TOKENS)
+        )
+        step_system = compose_system(settings.system_prompt, RESEARCH_TASK, AgentStep)
+        answer_model = character_reply_model(list(self._state_service.visible_state_keys()))
+        answer_system = compose_system(settings.system_prompt, ANSWER_TASK, answer_model)
+
+        def ask_step(prompt: str):
+            # 工具決策：嚴格驗證，錯了附原因重問一次，仍錯就收尾回答（ADR 0005）。
+            result = ask_structured(step_target, step_system, prompt, AgentStep, retries=1)
+            if result.error:
+                logger.info(f"查資料下一步沒有可用決策：{result.error}")
+            return result.value
+
+        def ask_answer(prompt: str):
+            result = ask_structured(answer_target, answer_system, prompt, answer_model, retries=1)
+            if result.error:
+                logger.info(f"查資料的回答不可用：{result.error}")
+            return result.value
+
+        return ask_step, ask_answer
+
+    def _begin_research(self, goal: str) -> bool:
+        runner = self._ensure_research()
+        ask_step, ask_answer = self._make_research_asks()
+        self._web_reading = True  # 借用忙碌鎖：idle 安靜、擋其它網頁動作
+        self.busy_cursor_requested.emit(True)
+        runner.start(
+            goal,
+            self._last_user_text,
+            ask_step=ask_step,
+            ask_answer=ask_answer,
+            search_provider=self._build_search_provider(),
+        )
+        return True
+
+    def _handle_message_while_researching(self, user_message: str, *, is_auto: bool) -> bool:
+        if not is_auto and is_stop(user_message):
+            self._research.cancel()
+            self._web_reading = False
+            self.busy_cursor_requested.emit(False)
+            self.bubble_text_requested.emit(
+                "好，doro不查了～", {"auto_hide": True, "hide_delay_ms": BUBBLE_AUTO_HIDE_MS}
+            )
+            return True
+        self._last_send_error = "Doro 正在查資料，請等她查完；也可以輸入「停」中止。"
+        return False
+
+    @QtCore.Slot(str)
+    def _on_research_progress(self, text: str) -> None:
+        self.bubble_text_requested.emit(text, {"override_visibility": True, "auto_hide": False})
+
+    @QtCore.Slot(object)
+    def _on_research_finished(self, answer) -> None:
+        self._web_reading = False
+        self.busy_cursor_requested.emit(False)
+        if isinstance(answer, str):
+            self.present_character_reply(answer)
+        else:
+            self.present_structured_reply(answer)
 
     def _begin_web_read(self, url: str, question: str) -> bool:
         """排一個讀網頁工作到 WebRuntime；讀完在 ``_on_web_read_result`` 接手。"""
@@ -842,6 +931,16 @@ class ChatOrchestrator(QtCore.QObject):
                     lead, {"override_visibility": True, "auto_hide": False}
                 )
             self._begin_verify(query)
+            return ""
+        if tool is not None and tool.kind == "research" and idle:
+            goal = (tool.goal or "").strip() or self._last_user_text
+            logger.info(f"LLM 要求多步查資料：{goal!r}")
+            lead = self._strip_markdown(reply.line)
+            if lead:
+                self.bubble_text_requested.emit(
+                    lead, {"override_visibility": True, "auto_hide": False}
+                )
+            self._begin_research(goal)
             return ""
         if tool is not None and tool.kind == "operate" and idle:
             goal = (tool.goal or "").strip() or self._last_user_text

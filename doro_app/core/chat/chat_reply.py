@@ -48,16 +48,19 @@ class ChatMove(BaseModel):
 class ChatTool(BaseModel):
     """聊天時要 doro 另外去做的一件事。"""
 
-    kind: Literal["read", "verify", "operate", "login", "click"] = Field(
+    kind: Literal["read", "verify", "research", "operate", "login", "click"] = Field(
         description=(
             "read 讀使用者給的網址、verify 上網搜尋（探索推薦／查資料／查證）、"
+            "research 要好幾步、看了結果再決定下一步的查資料、"
             "operate 在網站上實際辦事、login 開網站讓使用者自己登入、"
             "click 點一下 move 走到的桌面位置"
         )
     )
     url: str | None = Field(default=None, description="read／login 的完整網址")
     query: str | None = Field(default=None, description="verify 的搜尋任務：目的、主題、限制")
-    goal: str | None = Field(default=None, description="operate 要在網站上完成的目標")
+    goal: str | None = Field(
+        default=None, description="operate 要在網站上完成的目標／research 要查清楚的事"
+    )
 
     @model_validator(mode="after")
     def _needs_url(self):
@@ -156,6 +159,7 @@ CHAT_TASK = """\
 - operate：要在「某個網站上實際執行動作」（加購物車、填寫並送出表單、下單、報名、發文、一步步完成某件事）時用，goal 用一句話描述目標。搜尋資料與推薦不用 operate。
 - login：使用者想自己登入某個網站時用，url 給該站首頁（例如蝦皮＝https://shopee.tw）。doro 只把站開著讓使用者本人登入，不會亂動。
 - verify：是唯讀搜尋入口，名稱不代表一定要查證。先分清「探索／推薦」「查資料」「查證真偽」，query 保留目的、主題與限制再寫具體搜尋方向（例：「探索推薦：尋找有趣的互動網站，挑幾個值得體驗的候選並說明特色」）。line 說「找找看／挑幾個」，不要把找東西說成「查證」。只有缺少會明顯影響結果的資訊時才問一個簡短問題；一般聊天、腦力激盪或不需即時資料的問題直接回答。
+- research：要「看了結果再決定下一步」才查得完的事（讀這頁再去看它提到的那篇、比較兩三個網址、先查 A 是什麼再查 A 的價格）才用，goal 寫清楚要查到什麼（含使用者給的網址）。單頁就夠用 read；查證真偽或推薦用 verify。line 簡短說要去查。
 - 不能捏造搜尋結果，也不能宣稱已完成還沒執行的工作。
 """
 
