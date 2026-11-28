@@ -237,3 +237,29 @@ python scripts/repo_map.py --check
 1. 素材工廠及新增姿勢對話框的部分匯入失敗提示、保存錯誤處理與重試流程，接續前輪已定位的入口。
 2. 檢查 ActionService 舊式單檔綁定能否沿用可回復替換，避免後續綁定設定失敗時素材先被確認。
 3. Windows 檔案占用實測，以及 `.replacement-backup`／其他殘留暫存檔的可見復原流程。
+
+## 2026-11-28（台北時間，第十輪）：素材工廠部分匯入失敗可直接重試
+
+- 起始版本：`82140e2`，工作樹乾淨。比較前輪候選後，選擇先完成素材工廠「匯入既有姿勢」的使用者流程：原本未捕捉 ConfigSaveError，會中斷整批匯入；False／OSError 後雖提示失敗，但已成功的輸出仍被選取，再按匯入會產生重複素材。
+- 改進：逐檔處理 Doro 領域錯誤、讀寫錯誤與無效輸入，繼續處理後續項目；顯示成功數／總數、失敗檔名及可理解的原因。成功項目取消選取，失敗項目保留選取，直接再按匯入只處理失敗動畫。結果列表保留輸出路徑，tooltip 顯示上次匯入結果；使用者仍可重新選取並匯入其他姿勢。PNG 維持單張輸出的行為。
+- 參考：[FileZilla 的 Transfer Queue](https://filezillapro.com/docs/v3/getting-started/what-is-the-transfer-queue/) 與 [Repeat File Transfers](https://filezillapro.com/docs/v3/advanced/repeat-file-transfers/)，借鏡將成功／失敗結果分開、可選取失敗檔案重試的流程；Doro 沿用現有列表，不新增佇列視窗。
+- 驗證：新增 7 個案例；第一批 6 個在修改前全數失敗。涵蓋 False、ConfigSaveError、GifStorageError、OSError、ValueError、PNG 過濾、錯誤提示／tooltip、後續檔案繼續匯入、重試不重複及重新選取其他目標。真實檔案案例讓三個動畫中的第二個保存失敗，驗證第一／第三個已保存，重試後素材池恰好三份、設定與記憶體綁定一致。
+- 測試環境：原 venv 缺 OpenCV，已在既有測試 venv 安裝 opencv-python-headless 4.14.0.94 與 numpy 2.5.5，未修改專案相依設定。第一輪素材工廠對話框測試 **18 passed**；新增跨姿勢案例後擴大到素材處理、狀態、動作與 UI，結果 **539 passed、3 failed**。三個失敗均為實際 AI 去背測試缺少 rembg（`test_ai_makes_background_transparent`、`test_ai_keeps_subject_opaque`、`test_alpha_matting_produces_soft_edges`），未下載 AI 模型；本輪匯入與全部 19 個素材工廠對話框案例通過。
+- 檢查：Black、Ruff、`git diff --check` 與 repo 地圖檢查通過；素材工廠功能職責已同步地圖。
+- 邊界：本輪只改「既有姿勢」分支；建立新姿勢仍委派 AddStateDialog，其保存失敗與部分成功流程另待處理。以選取狀態支援本次視窗內重試，非跨重啟去重；明確重新選取成功項目仍可再次匯入。每份素材沿用 StateService 已有回復機制，整批不是原子交易。Windows 實機與實際 AI 去背仍待驗證。
+
+### 第十輪驗證重跑
+
+```sh
+cd /workspace/desktop-pet-doro
+PYTHONPATH=. QT_QPA_PLATFORM=offscreen /workspace/.doro-test-venv/bin/python /workspace/.doro-cloud/run_tests.py tests/gif_factory tests/ui/dialogs/test_asset_factory_dialog.py tests/core/state tests/core/action tests/integration/test_state_lifecycle.py tests/ui/dialogs/test_action_galleries.py tests/ui/components/test_pet_click_animation.py tests/ui/test_bubble_save_failure.py tests/ui/test_companion_app.py -o addopts= -q
+/workspace/.doro-test-venv/bin/python -m black --check doro_app/ui/dialogs/asset_factory_dialog.py tests/ui/dialogs/test_asset_factory_dialog.py
+/workspace/.doro-test-venv/bin/python -m ruff check doro_app/ui/dialogs/asset_factory_dialog.py tests/ui/dialogs/test_asset_factory_dialog.py
+python scripts/repo_map.py --check
+```
+
+### 接續候選（第十輪）
+
+1. 新增姿勢對話框在建立／匯入失敗時的結果與重試；StateService.add_state() 保存失敗仍留下記憶體姿勢，需一併處理，避免重試被誤判為重複名稱。
+2. ActionService 舊式單檔綁定的可回復替換；Windows 鎖檔與殘留備份復原。
+3. 補齊 AI 去背測試依賴與模型後驗證上述三個案例；此項不屬於本輪 UI 匯入修改。

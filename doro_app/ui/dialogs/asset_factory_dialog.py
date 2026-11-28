@@ -8,6 +8,7 @@ from threading import Event
 from PIL import Image
 from PySide6 import QtCore, QtGui, QtWidgets
 
+from ...core.exceptions import DoroError
 from ...core.gif_factory.config import load_config, save_config
 from ...core.gif_factory.frames import (
     ANIMATED_IMAGE_SUFFIXES,
@@ -593,14 +594,15 @@ class AssetFactoryDialog(FramelessDialog):
         item.setSelected(True)
 
     def _import_selected(self):
-        paths = [
-            Path(item.text())
+        items = [
+            item
             for item in self.results.selectedItems()
             if Path(item.text()).suffix.lower() in {".webp", ".apng", ".gif"}
         ]
-        if not paths:
+        if not items:
             self.status.setText("請選取已輸出的 WebP／APNG／GIF 動畫；PNG 保留為單張圖片。")
             return
+        paths = [Path(item.text()) for item in items]
         key = self.target.currentData()
         if key is None:
             from .state.add_dialog import AddStateDialog
@@ -616,13 +618,31 @@ class AssetFactoryDialog(FramelessDialog):
                     self.target.setCurrentIndex(self.target.count() - 1)
             return
         failed = []
-        for path in paths:
+        for item, path in zip(items, paths):
+            reason = None
             try:
                 if not self.service.add_gif(key, path):
-                    failed.append(path.name)
-            except (OSError, ValueError):
-                failed.append(path.name)
+                    reason = "無法匯入，請確認檔案與目標姿勢仍可使用"
+            except DoroError as exc:
+                reason = exc.user_message
+            except OSError:
+                reason = "無法讀取或寫入檔案"
+            except ValueError:
+                reason = "檔案或匯入設定無效"
+            if reason is not None:
+                failed.append(f"{path.name}：{reason}")
+                item.setToolTip(f"匯入失敗：{reason}")
+            else:
+                # Leave only unsuccessful animations selected for the next retry.
+                # The output stays available for explicit import into another pose.
+                item.setSelected(False)
+                item.setToolTip(f"已匯入姿勢 {key}")
         if failed:
-            self.status.setText("部分匯入失敗：" + ", ".join(failed))
+            self.status.setText(
+                f"已匯入 {len(paths) - len(failed)}/{len(paths)} 個動畫至姿勢 {key}。\n"
+                + "部分匯入失敗：\n"
+                + "\n".join(failed)
+                + "\n已保留失敗動畫的選取；請確認檔案、儲存空間與寫入權限後重試。"
+            )
         else:
             self.status.setText(f"已新增 {len(paths)} 個動畫至姿勢 {key}，可從 States 選單切換。")

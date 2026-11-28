@@ -11,7 +11,9 @@ pytest.importorskip("PIL")
 from PIL import Image
 from PySide6 import QtCore, QtWidgets
 
+from doro_app.core.exceptions import ConfigSaveError, GifStorageError
 from doro_app.core.gif_factory.pipeline import ProcessingCancelled
+from doro_app.core.state import StateRepository
 from doro_app.ui.dialogs import asset_factory_dialog as module
 
 
@@ -235,6 +237,98 @@ def test_import_failures_are_visible(dialog):
     dialog.service.add_gif.return_value = False
     dialog._import_selected()
     assert "失敗" in dialog.status.text()
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        False,
+        ConfigSaveError("states.json", "disk full"),
+        GifStorageError("locked"),
+        OSError("locked"),
+        ValueError("invalid"),
+    ],
+)
+def test_partial_import_retries_only_failed_animation(dialog, failure):
+    for name in ("first.gif", "failed.webp", "last.apng", "still.png"):
+        dialog._add_result(name)
+    dialog.target.setCurrentIndex(1)
+    dialog.service.add_gif.side_effect = [True, failure, True]
+    dialog._import_selected()
+    assert dialog.service.add_gif.call_count == 3
+    assert [item.text() for item in dialog.results.selectedItems()] == ["failed.webp", "still.png"]
+    assert "2/3" in dialog.status.text()
+    assert "failed.webp" in dialog.status.text()
+    assert "重試" in dialog.status.text()
+    assert "失敗" in dialog.results.item(1).toolTip()
+    assert "已匯入" in dialog.results.item(0).toolTip()
+    dialog.service.add_gif.reset_mock(side_effect=True)
+    dialog.service.add_gif.return_value = True
+    dialog._import_selected()
+    dialog.service.add_gif.assert_called_once_with("idle", Path("failed.webp"))
+    assert [item.text() for item in dialog.results.selectedItems()] == ["still.png"]
+    assert "已匯入" in dialog.results.item(1).toolTip()
+    dialog._import_selected()
+    assert dialog.service.add_gif.call_count == 1
+
+
+def test_import_retry_preserves_real_pool_without_duplicates(
+    dialog, real_state_service, temp_state_file, tmp_path, monkeypatch
+):
+    service = real_state_service
+    service.initialize()
+    service.add_state("pose", "Pose")
+    dialog.service = service
+    dialog.target.addItem("Pose", "pose")
+    dialog.target.setCurrentIndex(dialog.target.count() - 1)
+    for index in range(3):
+        path = tmp_path / f"animation{index}.gif"
+        path.write_bytes(f"animation {index}".encode())
+        dialog._add_result(str(path))
+    save = StateRepository.save_all
+    calls = 0
+
+    def fail_second(repo, *args, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise ConfigSaveError(str(temp_state_file), "disk full")
+        return save(repo, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(StateRepository, "save_all", fail_second)
+        dialog._import_selected()
+    assert {p.read_bytes() for p in service.list_gif_paths("pose")} == {
+        b"animation 0",
+        b"animation 2",
+    }
+    assert "無法儲存設定檔" in dialog.status.text()
+    assert "2/3" in dialog.status.text()
+    dialog._import_selected()
+    assert len(service.list_gif_paths("pose")) == 3
+    assert {p.read_bytes() for p in service.list_gif_paths("pose")} == {
+        b"animation 0",
+        b"animation 1",
+        b"animation 2",
+    }
+    assert StateRepository(temp_state_file).load_all()["pose"] == service.get_state("pose")
+    assert dialog.results.selectedItems() == []
+    dialog._import_selected()
+    assert len(service.list_gif_paths("pose")) == 3
+
+
+def test_successful_output_can_be_selected_for_another_pose(dialog):
+    dialog._add_result("result.webp")
+    dialog.target.setCurrentIndex(1)
+    dialog._import_selected()
+    assert dialog.results.selectedItems() == []
+    dialog.target.addItem("Rest", "rest")
+    dialog.target.setCurrentIndex(dialog.target.count() - 1)
+    dialog.results.item(0).setSelected(True)
+    dialog._import_selected()
+    assert dialog.service.add_gif.call_count == 2
+    dialog.service.add_gif.assert_called_with("rest", Path("result.webp"))
+    assert "rest" in dialog.results.item(0).toolTip()
 
 
 def test_missing_optional_dependencies_show_install_help(qtbot, monkeypatch):
