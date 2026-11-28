@@ -616,6 +616,18 @@ class AssetFactoryDialog(FramelessDialog):
                 if state:
                     self.target.addItem(state.label or key, key)
                     self.target.setCurrentIndex(self.target.count() - 1)
+                    for item, path in zip(items, paths):
+                        if path in dialog.imported_gif_paths:
+                            item.setSelected(False)
+                            item.setToolTip(f"已匯入姿勢 {key}")
+                        else:
+                            item.setToolTip("尚未匯入，可再次按匯入重試")
+                    message = f"已建立姿勢 {key}，匯入 {len(dialog.imported_gif_paths)} 個動畫。"
+                    if dialog.selected_gif_paths:
+                        message += (
+                            f"尚有 {len(dialog.selected_gif_paths)} 個未完成，已保留選取供重試。"
+                        )
+                    self.status.setText(message)
             return
         failed = []
         for item, path in zip(items, paths):

@@ -263,3 +263,30 @@ python scripts/repo_map.py --check
 1. 新增姿勢對話框在建立／匯入失敗時的結果與重試；StateService.add_state() 保存失敗仍留下記憶體姿勢，需一併處理，避免重試被誤判為重複名稱。
 2. ActionService 舊式單檔綁定的可回復替換；Windows 鎖檔與殘留備份復原。
 3. 補齊 AI 去背測試依賴與模型後驗證上述三個案例；此項不屬於本輪 UI 匯入修改。
+
+## 2026-11-28（台北時間，第十一輪）：新增姿勢失敗後可接續完成
+
+- 起始版本：`3c2032e`，工作樹乾淨。接續第十輪第一項：新增姿勢保存失敗會留下記憶體項目，重試遭重複名稱擋住；單檔匯入失敗直接關閉對話框，多檔則忽略 False，設定例外也未處理。
+- 改進：`StateService.add_state()` 先保存包含新姿勢的候選資料，再加入即時集合及發出通知，避免失敗後出現未保存的姿勢。對話框保留建立失敗時的名稱與選檔，顯示可重試的錯誤。
+- 姿勢成功建立後記住正式 key，鎖定名稱與選檔，逐檔保存成功／待重試結果。只有失敗檔案留待下次匯入；整批原先使用多檔素材池時，即使最後只剩一個失敗檔案，也繼續使用新增模式，避免覆寫既有動畫。按鈕改成「重試未完成動畫」與「完成並保留成果」；關閉也會回報已建立的姿勢，訊息明示成功成果會保留。建立前取消則維持取消語意。
+- 素材工廠接收 `imported_gif_paths` 與剩餘 `selected_gif_paths`，切換到正式新姿勢並取消已成功輸出的選取；使用者先完成部分成果後，可直接在素材工廠繼續匯入剩餘項目。
+- 參考：[PatternFly File Upload 設計](https://pf3.patternfly.org/v3/pattern-library/forms-and-controls/file-upload/) 的逐檔成功／失敗結果與 Retry 操作；沿用 Doro 對話框及標準按鈕，不新增相依套件。
+- 驗證：以 10 個實際 Qt／檔案案例取代原本的空白測試，另加 2 個素材工廠回傳結果案例；最初 8 個對話框案例中 6 個在修改前失敗。涵蓋建立保存失敗、輸入保留與重試、單／多檔 False／ConfigSaveError、成功項目不重複、剩一檔仍用素材池、完成／關閉／取消、無動畫建立、重複名稱保護及新姿勢接續匯入。相關狀態、動作、圖庫、素材工廠、陪伴設定與應用接線共 **477 passed**。
+- 檢查：Black、Ruff、`git diff --check` 與 repo 地圖檢查通過；公開 reject 覆寫及 UI／素材工廠責任已同步地圖。
+- 邊界：此流程保留已成功成果，並非整批原子交易；關閉後剩餘匯入不會自動背景執行。對話框重試期間鎖定原始選檔；若需換檔，可完成後從圖庫重新選擇。建立前原有孤立素材清理行為未交易化。Linux offscreen 驗證通過，Windows 實機仍待驗證；本輪未觸及 AI 去背，也未重跑前輪因缺 rembg 而失敗的實際模型測試。
+
+### 第十一輪驗證重跑
+
+```sh
+cd /workspace/desktop-pet-doro
+PYTHONPATH=. QT_QPA_PLATFORM=offscreen /workspace/.doro-test-venv/bin/python /workspace/.doro-cloud/run_tests.py tests/core/state tests/core/action tests/integration/test_state_lifecycle.py tests/ui/dialogs/state tests/ui/dialogs/test_asset_factory_dialog.py tests/ui/dialogs/test_action_galleries.py tests/ui/components/test_pet_click_animation.py tests/ui/test_bubble_save_failure.py tests/ui/test_companion_app.py tests/ui/test_companion_preferences.py -o addopts= -q
+/workspace/.doro-test-venv/bin/python -m black --check doro_app/core/state/service.py doro_app/ui/dialogs/state/add_dialog.py doro_app/ui/dialogs/asset_factory_dialog.py tests/ui/dialogs/state/test_add_dialog.py tests/ui/dialogs/test_asset_factory_dialog.py
+/workspace/.doro-test-venv/bin/python -m ruff check doro_app/core/state/service.py doro_app/ui/dialogs/state/add_dialog.py doro_app/ui/dialogs/asset_factory_dialog.py tests/ui/dialogs/state/test_add_dialog.py tests/ui/dialogs/test_asset_factory_dialog.py
+python scripts/repo_map.py --check
+```
+
+### 接續候選（第十一輪）
+
+1. ActionService 舊式單檔綁定改用可回復替換，避免素材先確認、設定隨後失敗。
+2. Windows 檔案占用與殘留備份的復原流程；檢查建立姿勢前孤立素材清理的失敗邊界。
+3. 補齊 rembg／模型後執行實際 AI 去背驗證；另檢查目前長期未涵蓋的使用者功能，避免持續改進只集中在匯入保存。

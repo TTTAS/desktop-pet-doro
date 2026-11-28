@@ -331,6 +331,49 @@ def test_successful_output_can_be_selected_for_another_pose(dialog):
     assert "rest" in dialog.results.item(0).toolTip()
 
 
+@pytest.mark.parametrize("partial", [False, True])
+def test_new_pose_result_carries_pending_imports_back_to_factory(
+    dialog, real_state_service, tmp_path, monkeypatch, partial
+):
+    from doro_app.ui.dialogs.state.add_dialog import AddStateDialog
+
+    service = real_state_service
+    service.initialize()
+    dialog.service = service
+    paths = []
+    for index in range(2):
+        path = tmp_path / f"new{index}.gif"
+        path.write_bytes(f"animation {index}".encode())
+        paths.append(path)
+        dialog._add_result(str(path))
+    monkeypatch.setattr(QtWidgets.QMessageBox, "warning", lambda *_: None)
+    original = service.add_gif
+
+    def fail_second(key, path):
+        return False if path == paths[1] else original(key, path)
+
+    def create(widget):
+        widget.key_edit.setText("NewPose")
+        with monkeypatch.context() as patch:
+            if partial:
+                patch.setattr(service, "add_gif", fail_second)
+            widget._on_accept()
+        # Finish with the saved state even if the user defers the remaining file.
+        widget.reject()
+        return widget.result()
+
+    monkeypatch.setattr(AddStateDialog, "exec", create)
+    dialog._import_selected()
+    assert dialog.target.currentData() == "newpose"
+    assert [item.text() for item in dialog.results.selectedItems()] == (
+        [str(paths[1])] if partial else []
+    )
+    assert len(service.list_gif_paths("newpose")) == (1 if partial else 2)
+    dialog._import_selected()
+    assert len(service.list_gif_paths("newpose")) == 2
+    assert dialog.results.selectedItems() == []
+
+
 def test_missing_optional_dependencies_show_install_help(qtbot, monkeypatch):
     import builtins
 

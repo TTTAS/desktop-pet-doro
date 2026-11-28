@@ -292,7 +292,7 @@
     "tests": [
       "tests/ui"
     ],
-    "purpose": "Qt 視窗、GIF、泡泡、選單及 dialogs；常駐輸入列、向上展開的聊天紀錄、陪伴設定與腳底校正。所有動作統一 GIFs／設定／刪除入口，支援多張素材；圖庫共用增刪與錯誤提示，編輯時釋放父層預覽。"
+    "purpose": "Qt 視窗、GIF、泡泡、選單及 dialogs；常駐輸入列、向上展開的聊天紀錄、陪伴設定與腳底校正。所有動作統一 GIFs／設定／刪除入口，支援多張素材；圖庫共用增刪與錯誤提示，編輯時釋放父層預覽；新增姿勢保留部分成果並重試未完成動畫。"
   },
   {
     "id": "config",
@@ -345,6 +345,6 @@
       "tests/gif_factory",
       "tests/ui/dialogs/test_asset_factory_dialog.py"
     ],
-    "purpose": "本機影片／GIF 動圖拆格、AI／顏色去背或保留原透明、統一畫布尺寸或對齊 Doro 規格（裁留白、身高、腳底線）、批次 WebP／APNG／GIF 與單格 PNG 輸出；Qt 背景工作、取消及透過 StateService 匯入姿勢；既有姿勢匯入顯示逐檔結果並保留失敗項目供重試。"
+    "purpose": "本機影片／GIF 動圖拆格、AI／顏色去背或保留原透明、統一畫布尺寸或對齊 Doro 規格（裁留白、身高、腳底線）、批次 WebP／APNG／GIF 與單格 PNG 輸出；Qt 背景工作、取消及透過 StateService 匯入姿勢；新建及既有姿勢匯入保留未完成項目供重試。"
   }
 ]

@@ -6,6 +6,7 @@ from pathlib import Path
 
 from PySide6 import QtWidgets
 
+from ....core.exceptions import DoroError
 from ....core.state import StateService
 from ...components.frameless_dialog import FramelessDialog
 
@@ -17,6 +18,9 @@ class AddStateDialog(FramelessDialog):
         super().__init__("Add new state", parent)
         self.service = service
         self.selected_gif_paths: list[Path] = []
+        self.imported_gif_paths: list[Path] = []
+        self._created_key: str | None = None
+        self._use_pool = False
         self._setup_ui()
 
     def _setup_ui(self):
@@ -37,9 +41,14 @@ class AddStateDialog(FramelessDialog):
 
         select_gif_btn = QtWidgets.QPushButton("Select GIF(s)")
         select_gif_btn.clicked.connect(self._on_select_gif)
+        self._select_gif_btn = select_gif_btn
         gif_layout.addWidget(select_gif_btn)
 
         layout.addRow("GIF file(s):", gif_layout)
+
+        self._import_status = QtWidgets.QLabel()
+        self._import_status.setWordWrap(True)
+        layout.addRow(self._import_status)
 
         buttons = QtWidgets.QDialogButtonBox(
             QtWidgets.QDialogButtonBox.StandardButton.Ok
@@ -47,6 +56,7 @@ class AddStateDialog(FramelessDialog):
         )
         buttons.accepted.connect(self._on_accept)
         buttons.rejected.connect(self.reject)
+        self._buttons = buttons
         layout.addRow(buttons)
 
     def _on_select_gif(self):
@@ -65,6 +75,9 @@ class AddStateDialog(FramelessDialog):
             self.gif_label.setStyleSheet("color: #4a2040;")
 
     def _on_accept(self):
+        if self._created_key is not None:
+            self._import_pending()
+            return
         key = self.key_edit.text().strip()
         if not key:
             QtWidgets.QMessageBox.warning(self, "Add state", "Key cannot be empty.")
@@ -85,25 +98,70 @@ class AddStateDialog(FramelessDialog):
         label = self.label_edit.text().strip() or key.capitalize()
 
         # Create state
-        state = self.service.add_state(key, label)
+        try:
+            state = self.service.add_state(key, label)
+        except DoroError as exc:
+            QtWidgets.QMessageBox.warning(
+                self, "建立姿勢失敗", exc.user_message + "。請確認儲存空間與寫入權限後重試。"
+            )
+            return
         if not state:
             QtWidgets.QMessageBox.warning(self, "Add state", "Failed to create state.")
             return
 
-        # Set GIF(s) if selected
-        if self.selected_gif_paths:
-            if len(self.selected_gif_paths) == 1:
-                if not self.service.set_gif(key, self.selected_gif_paths[0]):
-                    QtWidgets.QMessageBox.warning(
-                        self, "Add state", "State created but failed to set GIF."
-                    )
-                    self.accept()
-                    return
-            else:
-                for gif_path in self.selected_gif_paths:
-                    self.service.add_gif(key, gif_path)
+        self._created_key = state.key
+        self._use_pool = len(self.selected_gif_paths) > 1
+        self.key_edit.setText(state.key)
+        self.key_edit.setEnabled(False)
+        self.label_edit.setEnabled(False)
+        self._select_gif_btn.setEnabled(False)
+        self._import_pending()
 
+    def _import_pending(self):
+        """Keep the original import mode when only one file remains in a batch."""
+        operation = self.service.add_gif if self._use_pool else self.service.set_gif
+        pending = []
+        errors = []
+        for path in self.selected_gif_paths:
+            reason = None
+            try:
+                if not operation(self._created_key, path):
+                    reason = "無法匯入，請確認檔案仍可讀取"
+            except DoroError as exc:
+                reason = exc.user_message
+            except (OSError, ValueError):
+                reason = "無法讀取或儲存動畫"
+            if reason is None:
+                self.imported_gif_paths.append(path)
+            else:
+                pending.append(path)
+                errors.append(f"{path.name}：{reason}")
+        self.selected_gif_paths = pending
+        if pending:
+            self.gif_label.setText(f"尚有 {len(pending)} 個動畫未匯入")
+            message = (
+                f"姿勢已建立，已匯入 {len(self.imported_gif_paths)} 個動畫。\n"
+                + "\n".join(errors)
+                + "\n請確認檔案、儲存空間與寫入權限後重試。\n"
+                + "選擇完成或關閉視窗，會保留已建立的姿勢與成功動畫。"
+            )
+            self._import_status.setText(message)
+            self._buttons.button(QtWidgets.QDialogButtonBox.StandardButton.Ok).setText(
+                "重試未完成動畫"
+            )
+            self._buttons.button(QtWidgets.QDialogButtonBox.StandardButton.Cancel).setText(
+                "完成並保留成果"
+            )
+            QtWidgets.QMessageBox.warning(self, "部分動畫未匯入", message)
+            return
         self.accept()
+
+    def reject(self):
+        """Once creation succeeded, closing reports the saved result to callers."""
+        if self._created_key is not None:
+            self.accept()
+        else:
+            super().reject()
 
 
 def show_add_state_dialog(

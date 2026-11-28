@@ -750,11 +750,12 @@ class StateService:
             new_state = State(key=key, label=label)
             logger.info(f"Added state '{key}'")
 
+        # Publish only after persistence succeeds, so a failed create can be retried.
+        new_state = new_state.with_changes(key=normalize_state_key(key))
+        candidate_states = self._states.items()
+        candidate_states[new_state.key] = new_state
+        self._state_repo.save_all(candidate_states, set(self._states.protected_keys()))
         self._states.add(new_state)
-        self._state_repo.save_all(
-            self._states.items(),
-            set(self._states.protected_keys()),
-        )
         self.write_state_list()
 
         if self.on_states_modified:
