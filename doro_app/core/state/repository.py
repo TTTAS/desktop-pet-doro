@@ -76,23 +76,78 @@ class GifRepository:
             GifNotFoundError: Source file does not exist
             GifStorageError: Failed to copy file
         """
+        with self.stage_gif_replacement(source_path, state_key) as pending:
+            pending.commit()
+            return pending.resource_id
+
+    @contextmanager
+    def stage_gif_replacement(
+        self, source_path: Path, state_key: str
+    ) -> Iterator[_PendingGifImport]:
+        """Replace a single file, keeping a backup until the caller commits.
+
+        Copy to a temporary file before publishing. On an uncommitted exit,
+        restore the old file (or remove the new file when no original existed).
+        A failed restore retains its backup for recovery. This is synchronous
+        rollback, not crash recovery or coordination between multiple writers.
+        """
         if not source_path.is_file():
             raise GifNotFoundError(str(source_path))
-
         dest_path = self._primary_path(state_key)
-
-        # If source and dest are the same file, just return resource ID
+        staged = None
+        backup = None
+        published = False
+        committed = False
         try:
+            pending = _PendingGifImport(self._to_resource_id(dest_path))
             if source_path.resolve() == dest_path.resolve():
-                return self._to_resource_id(dest_path)
-        except OSError as e:
-            raise GifStorageError(f"Failed to resolve path: {e}")
-
-        try:
-            shutil.copy2(source_path, dest_path)
-            return self._to_resource_id(dest_path)
-        except OSError as e:
-            raise GifStorageError(f"Failed to copy GIF: {e}")
+                yield pending
+                return
+            with tempfile.NamedTemporaryFile(
+                dir=self.storage_dir, suffix=".tmp", delete=False
+            ) as f:
+                staged = Path(f.name)
+            shutil.copy2(source_path, staged)
+            if dest_path.is_file():
+                with tempfile.NamedTemporaryFile(
+                    dir=self.storage_dir, suffix=".replacement-backup", delete=False
+                ) as f:
+                    backup = Path(f.name)
+                shutil.copy2(dest_path, backup)
+            staged.replace(dest_path)
+            staged = None
+            published = True
+            yield pending
+            committed = pending.committed
+        except OSError as exc:
+            raise GifStorageError(f"Failed to replace GIF: {exc}") from exc
+        finally:
+            rollback_error = None
+            if published and not committed:
+                try:
+                    if backup is not None:
+                        backup.replace(dest_path)
+                        backup = None
+                    else:
+                        dest_path.unlink(missing_ok=True)
+                except OSError as exc:
+                    rollback_error = (
+                        f"Failed to restore GIF {dest_path}; backup retained at {backup}: {exc}"
+                        if backup is not None
+                        else f"Failed to remove uncommitted GIF {dest_path}: {exc}"
+                    )
+            # Never discard the only remaining original after a failed restore.
+            for temporary in (staged, backup if rollback_error is None else None):
+                if temporary is not None:
+                    try:
+                        temporary.unlink(missing_ok=True)
+                    except OSError as exc:
+                        logger.warning(
+                            "Failed to remove replacement temporary %s: %s", temporary, exc
+                        )
+            if rollback_error is not None:
+                logger.error(rollback_error)
+                raise GifStorageError(rollback_error)
 
     def get_path(self, resource_id: str) -> Path | None:
         """

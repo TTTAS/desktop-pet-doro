@@ -136,7 +136,7 @@
       "tests/core/state",
       "tests/integration/test_state_lifecycle.py"
     ],
-    "purpose": "狀態資料、持久化與轉場；內建姿勢保存視覺偏好覆寫；姿勢素材匯入在保存綁定失敗時回復；外部切換走 StateService。"
+    "purpose": "狀態資料、持久化與轉場；內建姿勢保存視覺偏好覆寫；姿勢素材匯入與單檔替換在保存綁定失敗時回復；外部切換走 StateService。"
   },
   {
     "id": "movement",

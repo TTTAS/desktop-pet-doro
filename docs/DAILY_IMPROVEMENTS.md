@@ -211,3 +211,29 @@ python scripts/repo_map.py --check
 1. `set_gif()` 與 `store_gif()` 舊式單檔覆寫需備份／暫存；設定失敗時原檔目前無法還原。
 2. 素材工廠 `_import_selected()` 只捕捉 OSError／ValueError，未處理 ConfigSaveError；新增姿勢多檔匯入也忽略 False。補上可辨識的部分成功與重試流程。
 3. Windows 檔案占用實測與殘留暫存素材的可見復原流程。
+
+## 2026-11-28（台北時間，第九輪）：單張動畫替換保護原檔
+
+- 起始版本：`592ced3`，工作樹乾淨。接續第八輪第一項：`GifRepository.store_gif()` 直接複製到正式檔，部分複製失敗會破壞原動畫；`StateService.set_gif()` 在設定保存失敗時也留下已替換的素材與記憶體綁定。
+- 改進：新增 `stage_gif_replacement()`，先在相同目錄完整複製新動畫，再備份現有原檔，最後以 replace 發布。呼叫端未確認或拋出例外時，還原備份；原本沒有檔案則移除新增檔。若還原被鎖定阻擋，保留備份並記錄完整位置。確認成功後的備份清理若失敗則記錄警告，不把已保存操作誤報成失敗。
+- `store_gif()` 包裝新入口並立即確認，維持原 API、檔名及相同來源／目的路徑的行為。`set_gif()` 保留回復能力直到設定寫入完成；保存錯誤時先還原 State，並且不發成功事件。素材錯誤維持 False、設定錯誤維持拋出 `ConfigSaveError`。
+- 參考：[Qt QSaveFile](https://doc.qt.io/qt-6/qsavefile.html) 的同目錄暫存與提交後替換設計。採用同樣的完整檔案發布原則，額外保留舊檔直到 Doro 的設定保存完成；核心儲存層仍使用標準函式庫，沒有新增 Qt 相依。
+- 驗證：新增 15 個真實檔案案例，最初 8 個中 7 個在修改前失敗；涵蓋有／無原檔、部分複製、發布失敗、備份失敗、四種原綁定（空、原檔、共用檔、來源等於原檔）、保存失敗後事件抑制及成功重試、未確認／例外回復、還原失敗保留備份、成功後清理失敗不影響結果。移除一個被真實檔案案例取代的舊委派 mock 測試；相關測試共 **426 passed**。
+- 檢查：Black、Ruff、`git diff --check` 與 repo 地圖檢查通過；新公開介面與功能職責已同步地圖。
+- 邊界：這是同步失敗回復，非跨檔案原子交易、斷電復原或多程序協調。複製與備份需要額外磁碟空間；備份／發布失敗時保留原檔。直接呼叫 `store_gif()` 的其他業務流程仍需自行管理後續設定交易，例如 ActionService 舊式綁定。既有多檔素材池優先順序與單檔命名規則未改。Windows 鎖檔僅以故障注入驗證，尚未實機測試。
+
+### 第九輪驗證重跑
+
+```sh
+cd /workspace/desktop-pet-doro
+PYTHONPATH=. QT_QPA_PLATFORM=offscreen /workspace/.doro-test-venv/bin/python /workspace/.doro-cloud/run_tests.py tests/core/state tests/core/action tests/integration/test_state_lifecycle.py tests/ui/dialogs/test_action_galleries.py tests/ui/components/test_pet_click_animation.py tests/ui/test_bubble_save_failure.py tests/ui/test_companion_app.py -o addopts= -q
+/workspace/.doro-test-venv/bin/python -m black --check doro_app/core/state/repository.py doro_app/core/state/service.py tests/core/state/test_gif_replacement.py tests/core/state/test_gif_operations.py
+/workspace/.doro-test-venv/bin/python -m ruff check doro_app/core/state/repository.py doro_app/core/state/service.py tests/core/state/test_gif_replacement.py tests/core/state/test_gif_operations.py
+python scripts/repo_map.py --check
+```
+
+### 接續候選（第九輪）
+
+1. 素材工廠及新增姿勢對話框的部分匯入失敗提示、保存錯誤處理與重試流程，接續前輪已定位的入口。
+2. 檢查 ActionService 舊式單檔綁定能否沿用可回復替換，避免後續綁定設定失敗時素材先被確認。
+3. Windows 檔案占用實測，以及 `.replacement-backup`／其他殘留暫存檔的可見復原流程。

@@ -865,27 +865,34 @@ class StateService:
 
     def set_gif(self, state_key: str, gif_path: Path) -> bool:
         """
-        Set GIF for a state.
+        Set a state's single-file GIF, retaining the original until settings save.
 
         Returns:
-            True if successful
+            True if successful, False if the state is missing or file storage fails
+
+        Raises:
+            ConfigSaveError: Settings failed; restore the old binding and artwork.
         """
         state = self._states.get(state_key)
         if not state:
             return False
 
-        resource_id = self._store_gif(gif_path, state_key)
-        if not resource_id:
+        try:
+            with self._gif_repo.stage_gif_replacement(gif_path, state_key) as pending:
+                updated = state.with_changes(gif_id=pending.resource_id)
+                self._states.add(updated)
+                try:
+                    self._state_repo.save_all(
+                        self._states.items(),
+                        set(self._states.protected_keys()),
+                    )
+                except ConfigSaveError:
+                    self._states.add(state)
+                    raise
+                pending.commit()
+        except (GifNotFoundError, GifStorageError) as exc:
+            logger.error(f"Failed to set GIF for '{state_key}': {exc}")
             return False
-
-        updated = state.with_changes(gif_id=resource_id)
-        self._states.add(updated)
-
-        # Save to persistent storage
-        self._state_repo.save_all(
-            self._states.items(),
-            set(self._states.protected_keys()),
-        )
 
         # Emit change if current
         if self._states.current_key() == normalize_state_key(state_key) and self.on_state_changed:
