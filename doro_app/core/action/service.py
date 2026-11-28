@@ -192,12 +192,7 @@ class ActionService:
         """Persist the pet-click gesture asset without changing display state."""
         if self._gif_repo.list_gifs(self._pool_key(PET_CLICK_ACTION_KEY)):
             return self._replace_action_pool(PET_CLICK_ACTION_KEY, source_path)
-        if not source_path.is_file():
-            return False
-        gif_id = self._state_service.store_gif(source_path, "pet_click_action")
-        if not gif_id:
-            return False
-        return self._actions.update_gif_id(PET_CLICK_ACTION_KEY, gif_id)
+        return self._bind_single_action_gif(PET_CLICK_ACTION_KEY, source_path)
 
     def unbind_pet_click_gif(self) -> bool:
         """Remove the optional gesture binding; keep the current sprite on click."""
@@ -217,19 +212,22 @@ class ActionService:
         """
         if self._gif_repo.list_gifs(self._pool_key(CLICK_ACTION_KEY)):
             return self._replace_action_pool(CLICK_ACTION_KEY, source_path)
+        return self._bind_single_action_gif(CLICK_ACTION_KEY, source_path)
+
+    def _bind_single_action_gif(self, action_key: str, source_path: Path) -> bool:
+        """Keep the previous single file until binding and display settings agree."""
         if not source_path.is_file():
-            logger.warning(f"bind_click_gif: source not found: {source_path}")
             return False
-
-        gif_id = self._state_service.store_gif(source_path, CLICK_ACTION_STATE_KEY)
-        if not gif_id:
+        try:
+            with self._gif_repo.stage_gif_replacement(
+                source_path, self._pool_key(action_key)
+            ) as pending:
+                if not self._sync_action_binding(action_key, pending.resource_id):
+                    return False
+                pending.commit()
+        except (GifNotFoundError, GifStorageError) as exc:
+            logger.error("Failed to bind action GIF for %s: %s", action_key, exc)
             return False
-
-        if not self._actions.update_gif_id(CLICK_ACTION_KEY, gif_id):
-            return False
-
-        # Sync the display state's gif_id so set_state picks it up.
-        self._state_service.update_state(CLICK_ACTION_STATE_KEY, gif_id=gif_id)
         return True
 
     def unbind_click_gif(self) -> bool:
@@ -269,6 +267,10 @@ class ActionService:
     def _sync_action_pool(self, action_key: str) -> bool:
         pool = self._gif_repo.list_gifs(self._pool_key(action_key))
         gif_id = pool[0].relative_to(self._gif_repo.storage_dir).as_posix() if pool else None
+        return self._sync_action_binding(action_key, gif_id)
+
+    def _sync_action_binding(self, action_key: str, gif_id: str | None) -> bool:
+        """Persist a binding and compensate it if either shared display state fails."""
         previous = self._actions.get(action_key)
         old_id = previous.gif_id if previous else None
         if not self._actions.update_gif_id(action_key, gif_id):

@@ -290,3 +290,29 @@ python scripts/repo_map.py --check
 1. ActionService 舊式單檔綁定改用可回復替換，避免素材先確認、設定隨後失敗。
 2. Windows 檔案占用與殘留備份的復原流程；檢查建立姿勢前孤立素材清理的失敗邊界。
 3. 補齊 rembg／模型後執行實際 AI 去背驗證；另檢查目前長期未涵蓋的使用者功能，避免持續改進只集中在匯入保存。
+
+## 2026-11-29（台北時間，第十二輪）：舊式點擊動畫綁定可回復
+
+- 起始版本：`d43b590`，工作樹乾淨。接續前輪第一項：`bind_click_gif()`／`bind_pet_click_gif()` 的單檔分支先透過 store_gif 確認素材，再保存 actions.json；保存失敗時雖回傳 False，原動畫已被換掉。桌面點擊另忽略顯示狀態 update_state 的 False，可能錯誤回報成功。
+- 改進：兩個舊式單檔入口共用 `_bind_single_action_gif()`，以已有 `stage_gif_replacement()` 保留舊動畫，等動作設定與顯示狀態都成功才 commit。既有 `_sync_action_pool()` 的保存／補償邏輯抽成 `_sync_action_binding()`，讓單檔與多檔入口共用；失敗時還原動作綁定及已變更的顯示狀態。pet_click 維持不修改桌面點擊顯示狀態。
+- 桌面點擊的共享失敗動畫會隨舊綁定一起更新；使用者另外指定的 click_failed 素材則保留。共用原始檔、空綁定及來源等於目標原檔的情況都沿用可回復替換處理。
+- 參考：[Django transactions 文件](https://docs.djangoproject.com/en/5.2/topics/db/transactions/) 說明交易回復不會自動復原應用程式中的物件欄位。本輪採用顯式快照與補償，讓檔案、持久設定與即時狀態共同回復；未引入 Django 或資料庫交易。
+- 驗證：新增 17 個實際檔案案例；第一批 14 個在修正前為 8 failed、6 passed。涵蓋兩種動作、空／自有／共用舊素材、動作設定失敗、複製失敗、兩個顯示狀態的任一保存失敗、重試、重新讀取 actions.json、自訂失敗素材保護，以及選擇原素材本身重新綁定。以這些案例取代 2 個針對舊 store_gif 委派的測試。相關狀態、動作、圖庫、素材工廠及應用接線共 **492 passed**。
+- 檢查：Black、Ruff、`git diff --check` 與 repo 地圖檢查通過，功能職責已同步。
+- 邊界：同步補償非跨檔案原子交易，也不是斷電復原；若補償寫入本身持續失敗，會記錄錯誤，仍可能需人工修復。此輪只改既有單檔分支，多檔池的整批替換仍逐項新增／移除，`unbind_click_gif()` 的舊式解除綁定也尚未共用補償流程。Windows 實機及先前缺 rembg 的實際 AI 去背測試仍待完成。
+
+### 第十二輪驗證重跑
+
+```sh
+cd /workspace/desktop-pet-doro
+PYTHONPATH=. QT_QPA_PLATFORM=offscreen /workspace/.doro-test-venv/bin/python /workspace/.doro-cloud/run_tests.py tests/core/state tests/core/action tests/integration/test_state_lifecycle.py tests/ui/dialogs/state tests/ui/dialogs/test_asset_factory_dialog.py tests/ui/dialogs/test_action_galleries.py tests/ui/components/test_pet_click_animation.py tests/ui/test_bubble_save_failure.py tests/ui/test_companion_app.py tests/ui/test_companion_preferences.py -o addopts= -q
+/workspace/.doro-test-venv/bin/python -m black --check doro_app/core/action/service.py tests/core/action/test_service.py tests/core/action/test_legacy_binding_rollback.py
+/workspace/.doro-test-venv/bin/python -m ruff check doro_app/core/action/service.py tests/core/action/test_service.py tests/core/action/test_legacy_binding_rollback.py
+python scripts/repo_map.py --check
+```
+
+### 接續候選（第十二輪）
+
+1. 檢查另一條主要使用流程（聊天、分頁陪伴或取消操作），選擇可驗證的使用者體驗／可靠性改進，擴大持續改進涵蓋面。
+2. 舊式解除綁定與整個多檔素材池替換的部分失敗語意；Windows 鎖檔及備份復原。
+3. 補齊 rembg／模型後驗證實際 AI 去背；目前已知三個測試缺少相依套件。
