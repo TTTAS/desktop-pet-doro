@@ -316,3 +316,30 @@ python scripts/repo_map.py --check
 1. 檢查另一條主要使用流程（聊天、分頁陪伴或取消操作），選擇可驗證的使用者體驗／可靠性改進，擴大持續改進涵蓋面。
 2. 舊式解除綁定與整個多檔素材池替換的部分失敗語意；Windows 鎖檔及備份復原。
 3. 補齊 rembg／模型後驗證實際 AI 去背；目前已知三個測試缺少相依套件。
+
+## 2026-11-29（台北時間，第十三輪）：清除聊天不再被晚到回覆補回
+
+- 起始版本：`1840a40`，工作樹乾淨。本輪轉向主要聊天流程，確認 clear_history 原本只清空歷史，沒有使尚在等待的模型請求失效；晚到回覆會重新寫入 assistant 歷史、發出成功訊號並繼續角色表現，而使用者仍被 inflight 擋住無法立即送出新問題。
+- 改進：清除歷史後呼叫既有 cancel_inflight，令原請求 ID 失效，沿用回呼中的過期結果檢查。先清空歷史再發取消通知，確保同步監聽取消的程式看到的是已清除的狀態。舊結果、例外與 finished 都不會改掉新請求。
+- 同時修正取消識別碼累積：finished 回呼先釋放該 ID 的取消紀錄，再檢查是否過期；先前因 reset 已清掉 current ID，會永遠在清理前返回。
+- UI：一般聊天清除後解除等待游標、清除 Thinking 泡泡與本輪答覆旗標；若瀏覽器工作仍在進行，或取消通知已同步啟動新聊天，保留那些工作的顯示狀態。原有確認文案明示會取消正在等待的聊天回覆。
+- 參考：[React：Synchronizing with Effects / Fetching data](https://react.dev/learn/synchronizing-with-effects#fetching-data) 建議對不再相關的非同步工作取消請求或忽略結果，避免舊請求更新新狀態。此輪沿用 Doro 的 request ID，未新增框架或網路層。
+- 驗證：新增 9 個案例並擴充既有 clear_history 案例；初次針對性執行為 7 failed、1 passed。涵蓋已進 Qt 佇列的舊 result／error／finished、立即啟動新請求、沒有新請求時保持空歷史、取消通知順序、連續取消後識別碼清理、游標／泡泡與其他工作的保護。聊天、模型、分頁陪伴及相關 UI 首輪 **171 passed、1 skipped**；跳過的 bridge 模組缺 websockets，已在既有 venv 補裝符合專案範圍的 websockets 15.0.1，單獨補驗 **5 passed**，合計 **176 個相關測試通過**。
+- 檢查：Black、Ruff、`git diff --check` 與 repo 地圖檢查通過，聊天職責已同步地圖。
+- 邊界：QRunnable 的底層網路呼叫仍會等待完成／逾時，本輪保證過期結果不再作用，不是硬中止傳輸。清除目前的聊天模型請求，不取消另行執行中的瀏覽器閱讀／查證／操作或分頁陪伴；這些工作晚到結果的清除語意仍待另外設計。未連線實際 LLM，測試以受控 worker 與 Qt 事件佇列驗證；Windows 實機仍待完成。
+
+### 第十三輪驗證重跑
+
+```sh
+cd /workspace/desktop-pet-doro
+PYTHONPATH=. QT_QPA_PLATFORM=offscreen /workspace/.doro-test-venv/bin/python /workspace/.doro-cloud/run_tests.py tests/core/chat tests/core/llm tests/core/presence tests/ui/test_floating_chat.py tests/ui/dialogs/test_chat_settings_dialog.py tests/ui/test_companion_app.py -o addopts= -q
+/workspace/.doro-test-venv/bin/python -m black --check doro_app/core/chat/controller.py doro_app/core/chat/orchestrator.py doro_app/ui/helpers/chat_ui_helper.py tests/core/chat/test_controller.py tests/core/chat/test_orchestrator.py
+/workspace/.doro-test-venv/bin/python -m ruff check doro_app/core/chat/controller.py doro_app/core/chat/orchestrator.py doro_app/ui/helpers/chat_ui_helper.py tests/core/chat/test_controller.py tests/core/chat/test_orchestrator.py
+python scripts/repo_map.py --check
+```
+
+### 接續候選（第十三輪）
+
+1. 清除紀錄時瀏覽器閱讀／查證／分頁陪伴的過期結果邊界；避免晚到頁面答案重新進入已清除的聊天。
+2. 控制已取消但尚未結束的背景模型工作資源占用；先確認傳輸層能否合作取消，避免不安全地終止執行緒。
+3. 延續 Windows 實機、素材整批替換及缺 rembg 的 AI 去背驗證項目。

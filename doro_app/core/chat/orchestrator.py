@@ -751,6 +751,12 @@ class ChatOrchestrator(QtCore.QObject):
     def clear_history(self):
         """Clear the conversation history."""
         self._controller.clear_history()
+        if not self.is_web_busy and not self._controller.is_inflight:
+            self._expect_web_answer = False
+            self._last_user_text = ""
+            self._auto_read_used = False
+            self.busy_cursor_requested.emit(False)
+            self.bubble_clear_requested.emit()
 
     def simulate_response(self, assistant_text: str) -> str | None:
         """Inject a chat reply JSON as if the server had returned it, for testing Doro.
