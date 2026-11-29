@@ -139,6 +139,15 @@ class PresenceController(QtCore.QObject):
         self._epoch += 1
         self._completed = None
 
+    def clear_reactions(self) -> None:
+        """Discard old reactions while keeping page sharing and settings intact."""
+        self.interrupt()
+        self._last_reaction = ""
+        # Consume the current page without asking the model. This drops pending
+        # work and deduplicates page events already queued before history clear.
+        self._gate.offer(self.current_page)
+        self._gate.take()
+
     def set_quiet(self, quiet: bool) -> None:
         """Pause proactive replies without disabling explicitly shared-page asks."""
         self._quiet = bool(quiet)

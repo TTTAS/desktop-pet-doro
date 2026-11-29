@@ -140,6 +140,7 @@ class ChatOrchestrator(QtCore.QObject):
         # 這個旗標讓 _on_request_succeeded 知道「這則要完整顯示，不要只取第一行」。
         self._expect_web_answer = False
         self._presence = None
+        self._reply_epoch = 0
         self._last_send_error = ""
 
         controller.request_started.connect(self._on_request_started)
@@ -520,10 +521,13 @@ class ChatOrchestrator(QtCore.QObject):
         on_present: Callable[[str], None] | None,
     ) -> str:
         """Walk first when asked, then speak ``cleaned`` (角色動作 only)."""
+        reply_epoch = self._reply_epoch
 
         def speak():
-            # A presence reply may wait for a walk before speaking. Revalidate
-            # at the actual side effect, not only when the action was queued.
+            # Replies may wait for a walk. Clearing history invalidates even
+            # those already accepted, without cancelling unrelated actions.
+            if reply_epoch != self._reply_epoch:
+                return
             if should_present is not None and not should_present():
                 return
             self.bubble_text_requested.emit(
@@ -751,7 +755,10 @@ class ChatOrchestrator(QtCore.QObject):
         return self._controller.settings
 
     def clear_history(self):
-        """Clear history and invalidate pending chat/browser answers."""
+        """Clear history and invalidate pending replies, including delayed speech."""
+        self._reply_epoch += 1
+        if self._presence is not None:
+            self._presence.clear_reactions()
         # Invalidate before cancellation observers can synchronously start new
         # work. Browser jobs may still finish, but their queued replies are stale.
         # Website operations have a separate explicit cancellation flow.

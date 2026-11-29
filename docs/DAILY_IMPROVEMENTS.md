@@ -370,3 +370,30 @@ python scripts/repo_map.py --check
 1. 清除對話時中斷分頁陪伴舊反應，並評估已開始走路、尚未顯示的角色台詞是否也應隨對話世代失效；保留使用者啟用分享的設定。
 2. 搜尋／讀頁／模型工作合作取消與待執行佇列去除過期工作，降低清除後的等待與資源占用。
 3. 延續 Windows 實機、素材整批替換及缺 rembg 的 AI 去背驗證項目。
+
+## 2026-11-29（台北時間，第十五輪）：清除後不再補說分頁陪伴與延後台詞
+
+- 起始版本：`43db293`，工作樹乾淨。接續上一輪的兩個明確缺口：clear_history 沒有通知 PresenceController，舊分頁反應可能在清除後才完成；已接受的頁面答案即使尚在走路，仍會於動作結束時開口。
+- 候選評估：優先修正可直接重現的舊台詞與陪伴工作生命週期；取消底層搜尋／模型傳輸及過期瀏覽器佇列留待後續，避免把回覆顯示與工作資源中止混在一起。沿用既有角色表現入口和 ActionDispatcher，沒有取消整條動作佇列。
+- 改進：新增對話回覆世代，清除時先遞增，角色延後台詞在真正顯示前比對；舊台詞及 on_present 記憶回呼一起失效。清除通知同步啟動的新回覆取得新世代，仍正常執行。走路及其他已授權動作維持原流程。
+- 分頁陪伴：新增 clear_reactions，沿用 interrupt 淘汰執行中／已完成的舊反應，清空上次台詞，消耗目前分頁的待處理事件並記錄去重，防止清除前已排入 Qt 佇列的同頁事件立即重啟舊反應。保留分享設定、連線與目前分頁；新頁面仍可正常回覆，明確詢問目前頁面的入口維持可用。確認文案同步涵蓋尚未顯示的分頁陪伴回覆。
+- 參考：[AndroidX AsyncListDiffer](https://android.googlesource.com/platform/frameworks/support/+/androidx-main/recyclerview/recyclerview/src/main/java/androidx/recyclerview/widget/AsyncListDiffer.java) 在排程時計錄 generation，回主執行緒套用前再次比對，過期工作不再更新畫面。此處採相同的世代檢查概念，但僅在清除對話時切換世代，讓正常連續回覆照常顯示。
+- 驗證：新增 **9 個案例**，修正前 **7 failed、2 passed**，修正後全數通過。使用真 Qt 訊號、PresenceController 及 ActionDispatcher，受控 worker／走路完成事件；涵蓋 Qt 排隊事件、待處理分頁、未完成模型、已完成但等待中的答案、走路中及動作佇列中的台詞，並驗證新頁面恢復、上次台詞清空、分享設定與連線保留、取消監聽者同步開始的新回覆不受影響。聊天、上網、模型、分頁陪伴、動作與相關 UI 合計 **382 passed**。
+- 檢查：Black、Ruff、`git diff --check` 與 repo 地圖檢查通過；聊天／陪伴職責及地圖已更新。
+- 邊界：底層模型／瀏覽器工作仍可執行到完成或逾時；本輪不停止走路、桌面點擊或網站操作。分頁去重紀錄仍保留，清除不會自動重播目前分頁；要繼續談目前頁面可明確發問。未連線真實 LLM／瀏覽器，Windows 實機驗證仍待完成。
+
+### 第十五輪驗證重跑
+
+```sh
+cd /workspace/desktop-pet-doro
+PYTHONPATH=. QT_QPA_PLATFORM=offscreen /workspace/.doro-test-venv/bin/python /workspace/.doro-cloud/run_tests.py tests/core/chat tests/core/web tests/core/llm tests/core/presence tests/core/action tests/ui/test_floating_chat.py tests/ui/dialogs/test_chat_settings_dialog.py tests/ui/test_companion_app.py -o addopts= -q
+/workspace/.doro-test-venv/bin/python -m black --check doro_app/core/chat/orchestrator.py doro_app/core/presence/controller.py doro_app/ui/helpers/chat_ui_helper.py tests/core/chat/test_clear_presentations.py
+/workspace/.doro-test-venv/bin/python -m ruff check doro_app/core/chat/orchestrator.py doro_app/core/presence/controller.py doro_app/ui/helpers/chat_ui_helper.py tests/core/chat/test_clear_presentations.py
+python scripts/repo_map.py --check
+```
+
+### 接續候選（第十五輪）
+
+1. 搜尋／讀頁／模型工作合作取消，以及過期瀏覽器待執行工作的淘汰，降低清除後的等待與資源占用。
+2. 分頁陪伴設定儲存目前仍自行以固定 `.tmp` 寫入；評估是否沿用共用原子保存機制並補齊連線／設定失敗回復測試。
+3. 延續 Windows 實機、素材整批替換及缺 rembg 的 AI 去背驗證項目。
