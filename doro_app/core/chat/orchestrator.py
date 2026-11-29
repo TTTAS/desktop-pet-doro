@@ -762,6 +762,7 @@ class ChatOrchestrator(QtCore.QObject):
         # Invalidate before cancellation observers can synchronously start new
         # work. Browser jobs may still finish, but their queued replies are stale.
         # Website operations have a separate explicit cancellation flow.
+        old_web_request_id = self._current_web_request_id
         self._current_web_request_id = None
         self._pending_web_question = ""
         self._web_reading = False
@@ -769,6 +770,8 @@ class ChatOrchestrator(QtCore.QObject):
             self._expect_web_answer = False
             self._last_user_text = ""
             self._auto_read_used = False
+        if self._web_runtime is not None and old_web_request_id is not None:
+            self._web_runtime.cancel_pending_request(old_web_request_id)
         self._controller.clear_history()
         if not self.is_web_busy and not self._controller.is_inflight:
             self.busy_cursor_requested.emit(False)

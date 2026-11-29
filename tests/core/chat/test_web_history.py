@@ -126,3 +126,30 @@ def test_clear_preserves_web_request_started_by_cancellation_observer(web_chat):
     assert orch._auto_read_used
     assert busy == [True]
     assert cleared == []
+
+
+@pytest.mark.parametrize("kind", ["read", "read_current", "login", "verify"])
+def test_clear_prevents_queued_browser_work_from_starting(web_chat, kind):
+    orch, controller, runtime = web_chat
+    old_work = Mock()
+    setattr(runtime, f"_do_{kind}", old_work)
+    begin = {
+        "read": lambda: orch._begin_web_read("https://old.example", "old question"),
+        "read_current": lambda: orch._begin_web_read_current("old question"),
+        "login": lambda: orch._begin_login("https://old.example"),
+        "verify": lambda: orch._begin_verify("old question"),
+    }[kind]
+    begin()
+    # New work may be submitted during the cancellation notification.
+    controller.clear_history.side_effect = lambda: orch._begin_web_read(
+        "https://new.example", "new"
+    )
+    new_work = Mock()
+    runtime._do_read = new_work
+    orch.clear_history()
+    new_id = orch._current_web_request_id
+    runtime.shutdown()
+    runtime._run_loop()
+
+    old_work.assert_not_called()
+    new_work.assert_called_once_with(new_id, "https://new.example")

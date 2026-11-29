@@ -53,6 +53,8 @@ class WebRuntime(QtCore.QObject):
         self._max_steps = int(max_steps)
 
         self._queue: queue.Queue = queue.Queue()
+        self._pending_lock = threading.Lock()
+        self._pending_requests: dict[str, tuple[object, Callable[[], None]]] = {}
         self._thread: threading.Thread | None = None
         self._session: WebSession | None = None
 
@@ -74,20 +76,45 @@ class WebRuntime(QtCore.QObject):
         self._queue.put(_SHUTDOWN)
 
     def submit_read(self, request_id: str, url: str) -> None:
-        self._queue.put(lambda: self._do_read(request_id, url))
+        self._submit_request(request_id, lambda: self._do_read(request_id, url))
 
     def submit_read_current(self, request_id: str) -> None:
-        self._queue.put(lambda: self._do_read_current(request_id))
+        self._submit_request(request_id, lambda: self._do_read_current(request_id))
 
     def submit_login(self, request_id: str, url: str) -> None:
-        self._queue.put(lambda: self._do_login(request_id, url))
+        self._submit_request(request_id, lambda: self._do_login(request_id, url))
 
     def submit_operation(self, goal: str, ask_llm: AskLLM) -> None:
         self._cancel.clear()
         self._queue.put(lambda: self._do_operation(goal, ask_llm))
 
     def submit_verify(self, request_id: str, query: str, ask_llm: AskLLM, search_provider) -> None:
-        self._queue.put(lambda: self._do_verify(request_id, query, ask_llm, search_provider))
+        self._submit_request(
+            request_id, lambda: self._do_verify(request_id, query, ask_llm, search_provider)
+        )
+
+    def cancel_pending_request(self, request_id: str) -> bool:
+        """Drop a request not yet claimed by the worker; running work is unchanged."""
+        with self._pending_lock:
+            return self._pending_requests.pop(request_id, None) is not None
+
+    def _submit_request(self, request_id: str, work: Callable[[], None]) -> None:
+        token = object()
+        with self._pending_lock:
+            self._pending_requests[request_id] = (token, work)
+        # Keep only a lightweight token in the queue so cancellation also frees
+        # captured prompts/providers before the worker reaches the queue entry.
+        self._queue.put(lambda: self._run_pending_request(request_id, token))
+
+    def _run_pending_request(self, request_id: str, token: object) -> None:
+        with self._pending_lock:
+            pending = self._pending_requests.get(request_id)
+            if pending is None or pending[0] is not token:
+                return
+            # Claim atomically against cancellation. A reused ID cannot make an
+            # old queue entry execute newer work ahead of its proper position.
+            _, work = self._pending_requests.pop(request_id)
+        work()  # Browser work stays on the worker, outside the registry lock.
 
     def provide_confirm(self, yes: bool) -> None:
         self._confirm_result = bool(yes)

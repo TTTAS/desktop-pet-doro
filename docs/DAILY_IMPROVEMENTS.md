@@ -397,3 +397,30 @@ python scripts/repo_map.py --check
 1. 搜尋／讀頁／模型工作合作取消，以及過期瀏覽器待執行工作的淘汰，降低清除後的等待與資源占用。
 2. 分頁陪伴設定儲存目前仍自行以固定 `.tmp` 寫入；評估是否沿用共用原子保存機制並補齊連線／設定失敗回復測試。
 3. 延續 Windows 實機、素材整批替換及缺 rembg 的 AI 去背驗證項目。
+
+## 2026-11-29（台北時間，第十六輪）：清除時淘汰尚未開始的瀏覽器工作
+
+- 起始版本：`f15bcf5`，工作樹乾淨。確認前幾輪僅讓舊回覆失效，WebRuntime 佇列中的舊 callable 仍會開頁、搜尋及呼叫模型；使用者連續清除再問，會讓新請求排在這些已無用的工作後面。
+- 候選評估：優先淘汰尚未開始的讀網址、讀目前分頁、開站登入及查證工作，因為能在既有專屬執行緒入口建立明確取消邊界。執行中搜尋／模型／Playwright 呼叫的合作取消涉及各層檢查點，留待後續；不以強制關閉瀏覽器或終止執行緒取代取消。
+- 改進：新增 cancel_pending_request；以鎖保護待執行登記，工作執行緒取走登記與 GUI 取消互斥。清除對話先保存舊 request ID 並使回覆失效，再取消該 ID 的排隊工作，最後發聊天取消通知，保留監聽者同步建立的新工作。網站操作仍沿用原有佇列及取消流程。
+- 資源與順序：佇列只保留輕量識別資料，取消會釋放真正 callable 及捕捉的模型請求／搜尋 provider，不必等前方工作完成。每次提交有獨立 token，避免重用已取消的 ID 後，新工作被舊佇列位置提早執行。登記在開始前移除，正常完成或拋出例外都不會留下過期登記。
+- 參考：[Python concurrent.futures 的取消語意](https://docs.python.org/3/library/concurrent.futures.html#concurrent.futures.Future.cancel) 與 [開始執行前的取消判定](https://docs.python.org/3/library/concurrent.futures.html#concurrent.futures.Future.set_running_or_notify_cancel)：尚未執行的工作可取消，已執行的不強制中斷。Doro 採相同邊界，用既有單一瀏覽器執行緒與待執行登記完成，沒有引入另一個 executor 或更動 Playwright 執行緒歸屬。
+- 驗證：新增 **12 個案例**，針對性初次為 **12 failed、21 passed**，修正後 **33 passed**。涵蓋四種工作的取消與新工作接續、重複取消、同步取消監聽者建立新工作、同 ID 重用時的 FIFO 順序、例外後繼續處理、取消後請求閉包可回收。另以真背景執行緒和 Event 控制正在執行的工作，確認取消不影響它或網站操作，工作與 session 清理仍在該執行緒。聊天、上網、模型、分頁陪伴、動作及相關 UI 合計 **394 passed**。
+- 檢查：Black、Ruff、`git diff --check` 及 repo 地圖檢查通過，上網職責及地圖已更新。
+- 邊界：已被工作執行緒取走的工作仍可能執行至完成或逾時，其晚到回覆由先前的 ID 檢查忽略；新請求仍需等這個執行中工作。取消的輕量佇列項目會在輪到時快速跳過，沒有直接修改 Queue 的內部資料。未連線實際瀏覽器／搜尋／LLM，Windows 實機仍待驗證。
+
+### 第十六輪驗證重跑
+
+```sh
+cd /workspace/desktop-pet-doro
+PYTHONPATH=. QT_QPA_PLATFORM=offscreen /workspace/.doro-test-venv/bin/python /workspace/.doro-cloud/run_tests.py tests/core/chat tests/core/web tests/core/llm tests/core/presence tests/core/action tests/ui/test_floating_chat.py tests/ui/dialogs/test_chat_settings_dialog.py tests/ui/test_companion_app.py -o addopts= -q
+/workspace/.doro-test-venv/bin/python -m black --check doro_app/core/chat/orchestrator.py doro_app/core/web/runtime.py tests/core/chat/test_web_history.py tests/core/web/test_runtime.py
+/workspace/.doro-test-venv/bin/python -m ruff check doro_app/core/chat/orchestrator.py doro_app/core/web/runtime.py tests/core/chat/test_web_history.py tests/core/web/test_runtime.py
+python scripts/repo_map.py --check
+```
+
+### 接續候選（第十六輪）
+
+1. 執行中查證在搜尋、開來源頁與模型整理等階段之間合作取消，優先避免清除後繼續進入下一個耗時階段。
+2. 分頁陪伴設定改用共用原子保存機制，並補齊連線／設定儲存失敗回復測試。
+3. 延續 Windows 實機、素材整批替換及缺 rembg 的 AI 去背驗證項目。
