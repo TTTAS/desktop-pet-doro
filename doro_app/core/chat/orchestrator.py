@@ -428,8 +428,10 @@ class ChatOrchestrator(QtCore.QObject):
                 key, depth = "", "basic"
         return build_search_provider(key, search_depth=depth)
 
-    @QtCore.Slot(str)
-    def _on_verify_progress(self, text: str) -> None:
+    @QtCore.Slot(str, str)
+    def _on_verify_progress(self, request_id: str, text: str) -> None:
+        if request_id != self._current_web_request_id:
+            return
         cleaned = (text or "").strip()
         if cleaned:
             self.bubble_text_requested.emit(
@@ -749,12 +751,19 @@ class ChatOrchestrator(QtCore.QObject):
         return self._controller.settings
 
     def clear_history(self):
-        """Clear the conversation history."""
-        self._controller.clear_history()
-        if not self.is_web_busy and not self._controller.is_inflight:
+        """Clear history and invalidate pending chat/browser answers."""
+        # Invalidate before cancellation observers can synchronously start new
+        # work. Browser jobs may still finish, but their queued replies are stale.
+        # Website operations have a separate explicit cancellation flow.
+        self._current_web_request_id = None
+        self._pending_web_question = ""
+        self._web_reading = False
+        if not self._operating:
             self._expect_web_answer = False
             self._last_user_text = ""
             self._auto_read_used = False
+        self._controller.clear_history()
+        if not self.is_web_busy and not self._controller.is_inflight:
             self.busy_cursor_requested.emit(False)
             self.bubble_clear_requested.emit()
 

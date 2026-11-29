@@ -343,3 +343,30 @@ python scripts/repo_map.py --check
 1. 清除紀錄時瀏覽器閱讀／查證／分頁陪伴的過期結果邊界；避免晚到頁面答案重新進入已清除的聊天。
 2. 控制已取消但尚未結束的背景模型工作資源占用；先確認傳輸層能否合作取消，避免不安全地終止執行緒。
 3. 延續 Windows 實機、素材整批替換及缺 rembg 的 AI 去背驗證項目。
+
+## 2026-11-29（台北時間，第十四輪）：清除對話後隔離晚到的網頁回覆
+
+- 起始版本：`5a4162a`，工作樹乾淨。接續上一輪，確認讀頁完成仍可能在清除後呼叫 start_request，查證進度更沒有 request ID，會覆蓋新的對話泡泡。
+- 候選評估：先修讀頁／查證的過期回覆，因為可以直接重現，且已有請求 ID 可沿用；底層網路合作取消涉及搜尋、瀏覽器與模型多層生命週期，另列後續；分頁陪伴及已排入走路動作的延後台詞也另列後續，避免把不同工作生命週期混在一起。
+- 改進：清除時先使當前網頁 request ID 失效、清空待答問題並解除讀頁鎖，再清除聊天。晚到的讀頁成功／錯誤、開站通知與查證結果均由既有 ID 檢查擋掉。查證進度新增 request ID，透過 Qt queued signal 傳回主執行緒後也先比對，防止舊進度或完成後進度覆蓋畫面。
+- 保留新工作：先重置舊狀態，再發聊天取消通知，避免同步取消監聽者剛啟動的新讀頁被清掉；仍保留新聊天／網頁工作的忙碌顯示。網站操作維持原有明確取消流程。確認文案補上讀頁與查證回覆。
+- 參考：[React：Fetching data](https://react.dev/learn/synchronizing-with-effects#fetching-data) 的忽略過期結果模式，以及 [TanStack Query：Query Cancellation](https://tanstack.com/query/latest/docs/framework/react/guides/query-cancellation) 將取消訊號交給非同步工作消費的設計。本輪採適合現有 Qt 架構的請求 ID 檢查；傳輸中止需由各層合作，未硬殺執行緒或引入新框架。
+- 驗證：新增 21 個案例，針對性首次為 **20 failed、1 passed**；修正後連同 orchestrator 測試 **62 passed**。涵蓋已進 Qt 佇列的讀頁成功／錯誤、開站成功／錯誤、查證進度／答案，在沒有新工作、開始新聊天、開始新查證三種狀態下皆不干擾畫面或啟動舊答案；另驗證新查證正常完成、同步取消監聽者開始讀頁、runtime 的進度與結果 ID 契約。聊天、上網、模型、分頁陪伴及相關 UI 合計 **292 passed**。
+- 檢查：Black、Ruff、`git diff --check` 與 repo 地圖檢查通過；聊天與上網職責及地圖已更新。
+- 邊界：失效的是待回覆的接收資格；舊瀏覽器／搜尋／模型工作仍可能執行到完成或逾時，新網頁工作可能在專屬執行緒佇列等待。未取消網站操作、分頁陪伴或已開始角色動作。測試使用真 Qt 訊號及受控依賴，未連線真實瀏覽器／搜尋／LLM，Windows 實機驗證仍待完成。
+
+### 第十四輪驗證重跑
+
+```sh
+cd /workspace/desktop-pet-doro
+PYTHONPATH=. QT_QPA_PLATFORM=offscreen /workspace/.doro-test-venv/bin/python /workspace/.doro-cloud/run_tests.py tests/core/chat tests/core/web tests/core/llm tests/core/presence tests/ui/test_floating_chat.py tests/ui/dialogs/test_chat_settings_dialog.py tests/ui/test_companion_app.py -o addopts= -q
+/workspace/.doro-test-venv/bin/python -m black --check doro_app/core/chat/orchestrator.py doro_app/core/web/runtime.py doro_app/ui/helpers/chat_ui_helper.py tests/core/chat/test_orchestrator.py tests/core/chat/test_web_history.py tests/core/web/test_runtime.py
+/workspace/.doro-test-venv/bin/python -m ruff check doro_app/core/chat/orchestrator.py doro_app/core/web/runtime.py doro_app/ui/helpers/chat_ui_helper.py tests/core/chat/test_orchestrator.py tests/core/chat/test_web_history.py tests/core/web/test_runtime.py
+python scripts/repo_map.py --check
+```
+
+### 接續候選（第十四輪）
+
+1. 清除對話時中斷分頁陪伴舊反應，並評估已開始走路、尚未顯示的角色台詞是否也應隨對話世代失效；保留使用者啟用分享的設定。
+2. 搜尋／讀頁／模型工作合作取消與待執行佇列去除過期工作，降低清除後的等待與資源占用。
+3. 延續 Windows 實機、素材整批替換及缺 rembg 的 AI 去背驗證項目。

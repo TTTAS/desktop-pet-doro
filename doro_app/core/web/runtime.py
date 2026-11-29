@@ -32,7 +32,7 @@ class WebRuntime(QtCore.QObject):
     op_confirm = QtCore.Signal(str)
     op_finished = QtCore.Signal()
     login_done = QtCore.Signal(str, bool, str)
-    verify_progress = QtCore.Signal(str)
+    verify_progress = QtCore.Signal(str, str)  # request_id, text
     verify_finished = QtCore.Signal(str, object)  # request_id, 字串或角色回覆
 
     def __init__(
@@ -240,7 +240,7 @@ class WebRuntime(QtCore.QObject):
             search_provider,
             self._get_session,
             ask_llm,
-            self.verify_progress.emit,
+            lambda text: self.verify_progress.emit(request_id, text),
             lambda text: final_holder.__setitem__("text", text),
         )
         try:

@@ -380,16 +380,14 @@ class TestConfigurationAPI:
         assert not orchestrator._expect_web_answer
         assert orchestrator._last_user_text == ""
 
-    @pytest.mark.parametrize("activity", ["read", "operate", "new_chat"])
+    @pytest.mark.parametrize("activity", ["operate", "new_chat"])
     def test_clear_history_preserves_other_active_work(
         self, orchestrator, mock_controller, activity
     ):
         busy, cleared = [], []
         orchestrator.busy_cursor_requested.connect(busy.append)
         orchestrator.bubble_clear_requested.connect(lambda: cleared.append(True))
-        if activity == "read":
-            orchestrator._web_reading = True
-        elif activity == "operate":
+        if activity == "operate":
             orchestrator._operating = True
         else:
             # A cancellation observer can synchronously start another chat.
