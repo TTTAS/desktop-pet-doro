@@ -3,7 +3,7 @@
 import gc
 import threading
 import weakref
-from unittest.mock import Mock
+from unittest.mock import ANY, Mock
 
 import pytest
 
@@ -48,7 +48,11 @@ def test_cancel_pending_request_skips_old_work_and_runs_new(qapp, tmp_path, kind
     runtime.shutdown()
     runtime._run_loop()
 
-    work.assert_called_once_with("new", *args)
+    if kind == "verify":
+        work.assert_called_once_with("new", *args, should_cancel=ANY)
+        assert not work.call_args.kwargs["should_cancel"]()
+    else:
+        work.assert_called_once_with("new", *args)
     assert not runtime.cancel_pending_request("new")
 
 
@@ -117,19 +121,94 @@ def test_reused_id_does_not_run_new_request_in_old_queue_position(qapp, tmp_path
     assert executed == ["middle", "new"]
 
 
-def test_failed_request_releases_registration_and_worker_continues(qapp, tmp_path):
+@pytest.mark.parametrize("kind", ["read", "verify"])
+def test_failed_request_releases_registration_and_worker_continues(qapp, tmp_path, kind):
     runtime = WebRuntime(tmp_path)
     executed = []
 
-    def read(request_id, _url):
+    def work(request_id, *_args, **_kwargs):
         executed.append(request_id)
         if request_id == "failed":
             raise RuntimeError("controlled failure")
 
-    runtime._do_read = read
-    runtime.submit_read("failed", "https://example.test")
+    runtime._do_read = work
+    if kind == "verify":
+        runtime._do_verify = work
+        runtime.submit_verify("failed", "question", Mock(), Mock())
+    else:
+        runtime.submit_read("failed", "https://example.test")
     runtime.submit_read("next", "https://example.test")
     runtime.shutdown()
     runtime._run_loop()
     assert executed == ["failed", "next"]
     assert not runtime.cancel_pending_request("failed")
+    assert not runtime.cancel_request("failed")
+
+
+@pytest.mark.parametrize("stage", ["search", "snapshot", "llm"])
+def test_cancel_running_verify_allows_fresh_work_and_cleans_up_on_worker(qapp, tmp_path, stage):
+    from doro_app.core.chat.orchestrator import ChatOrchestrator
+    from doro_app.core.web.search_providers import SearchResult
+    from doro_app.core.web.session import PageView
+
+    runtime = WebRuntime(tmp_path)
+    entered, release, next_done = threading.Event(), threading.Event(), threading.Event()
+    calls, close_threads, finished = [], [], []
+
+    def checkpoint(name):
+        calls.append(name)
+        if stage == name:
+            entered.set()
+            assert release.wait(2)
+
+    def search(_query, _limit):
+        checkpoint("search")
+        return [SearchResult(url="https://a.test", title="A", snippet="summary")]
+
+    session = Mock()
+    session.ensure_open.return_value = None
+    session.goto.return_value = None
+    session.snapshot.side_effect = lambda **_kwargs: (
+        checkpoint("snapshot"),
+        PageView(url="https://a.test", title="A", text="content"),
+    )[1]
+    session.close.side_effect = lambda: close_threads.append(threading.get_ident())
+    runtime._session = session
+    ask = lambda _prompt: (checkpoint("llm"), "old answer")[1]
+    provider = Mock()
+    provider.search.side_effect = search
+    runtime.verify_finished.connect(lambda *args: finished.append(args))
+    orch = ChatOrchestrator(Mock(is_inflight=False), Mock(), Mock(), web_runtime=runtime)
+    orch._make_verify_ask = lambda: ask
+    orch._build_search_provider = lambda: provider
+    orch._begin_verify("question")
+    old_id = orch._current_web_request_id
+    runtime.start()
+    try:
+        assert entered.wait(2)
+        assert not runtime.cancel_pending_request(old_id)
+        orch.clear_history()
+        assert not orch.is_web_busy
+        # Starting a website operation must not reset this request's token.
+        runtime._do_operation = Mock()
+        runtime.submit_operation("goal", Mock())
+        fresh_provider = Mock()
+        fresh_provider.search.return_value = []
+        fresh_ask = Mock()
+        runtime.submit_verify("new", "next", fresh_ask, fresh_provider)
+        runtime._queue.put(next_done.set)
+        release.set()
+        assert next_done.wait(2)
+        assert not runtime.cancel_request(old_id)
+        assert not runtime.cancel_request("new")
+    finally:
+        release.set()
+        runtime.shutdown()
+        runtime._thread.join(2)
+    qapp.processEvents()
+    assert not runtime._thread.is_alive()
+    assert calls == ["search", "snapshot", "llm"][: ["search", "snapshot", "llm"].index(stage) + 1]
+    assert close_threads == [runtime._thread.ident]
+    assert len(finished) == 1 and finished[0][0] == "new"
+    assert runtime._session is None
+    runtime._do_operation.assert_called_once()

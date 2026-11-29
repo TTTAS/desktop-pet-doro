@@ -54,7 +54,10 @@ class WebRuntime(QtCore.QObject):
 
         self._queue: queue.Queue = queue.Queue()
         self._pending_lock = threading.Lock()
-        self._pending_requests: dict[str, tuple[object, Callable[[], None]]] = {}
+        self._pending_requests: dict[
+            str, tuple[object, Callable[[], None], threading.Event | None]
+        ] = {}
+        self._running_cancellations: dict[str, threading.Event] = {}
         self._thread: threading.Thread | None = None
         self._session: WebSession | None = None
 
@@ -89,19 +92,35 @@ class WebRuntime(QtCore.QObject):
         self._queue.put(lambda: self._do_operation(goal, ask_llm))
 
     def submit_verify(self, request_id: str, query: str, ask_llm: AskLLM, search_provider) -> None:
+        cancel = threading.Event()
         self._submit_request(
-            request_id, lambda: self._do_verify(request_id, query, ask_llm, search_provider)
+            request_id,
+            lambda: self._do_verify(
+                request_id, query, ask_llm, search_provider, should_cancel=cancel.is_set
+            ),
+            cancel=cancel,
         )
+
+    def cancel_request(self, request_id: str) -> bool:
+        """Drop pending work or ask a running verification to stop between stages."""
+        with self._pending_lock:
+            pending = self._pending_requests.pop(request_id, None)
+            running = self._running_cancellations.get(request_id)
+            if running is not None:
+                running.set()
+            return pending is not None or running is not None
 
     def cancel_pending_request(self, request_id: str) -> bool:
         """Drop a request not yet claimed by the worker; running work is unchanged."""
         with self._pending_lock:
             return self._pending_requests.pop(request_id, None) is not None
 
-    def _submit_request(self, request_id: str, work: Callable[[], None]) -> None:
+    def _submit_request(
+        self, request_id: str, work: Callable[[], None], *, cancel: threading.Event | None = None
+    ) -> None:
         token = object()
         with self._pending_lock:
-            self._pending_requests[request_id] = (token, work)
+            self._pending_requests[request_id] = (token, work, cancel)
         # Keep only a lightweight token in the queue so cancellation also frees
         # captured prompts/providers before the worker reaches the queue entry.
         self._queue.put(lambda: self._run_pending_request(request_id, token))
@@ -113,8 +132,15 @@ class WebRuntime(QtCore.QObject):
                 return
             # Claim atomically against cancellation. A reused ID cannot make an
             # old queue entry execute newer work ahead of its proper position.
-            _, work = self._pending_requests.pop(request_id)
-        work()  # Browser work stays on the worker, outside the registry lock.
+            _, work, cancel = self._pending_requests.pop(request_id)
+            if cancel is not None:
+                self._running_cancellations[request_id] = cancel
+        try:
+            work()  # Browser work stays on the worker, outside the registry lock.
+        finally:
+            with self._pending_lock:
+                if self._running_cancellations.get(request_id) is cancel:
+                    self._running_cancellations.pop(request_id, None)
 
     def provide_confirm(self, yes: bool) -> None:
         self._confirm_result = bool(yes)
@@ -258,9 +284,18 @@ class WebRuntime(QtCore.QObject):
         self._hold_open = True
         self.login_done.emit(request_id, True, url)
 
-    def _do_verify(self, request_id: str, query: str, ask_llm: AskLLM, search_provider) -> None:
+    def _do_verify(
+        self,
+        request_id: str,
+        query: str,
+        ask_llm: AskLLM,
+        search_provider,
+        *,
+        should_cancel: Callable[[], bool] | None = None,
+    ) -> None:
         from .verify import VerifyPipeline
 
+        should_cancel = should_cancel or (lambda: False)
         self._hold_open = False
         final_holder = {"text": ""}
         pipeline = VerifyPipeline(
@@ -269,14 +304,15 @@ class WebRuntime(QtCore.QObject):
             ask_llm,
             lambda text: self.verify_progress.emit(request_id, text),
             lambda text: final_holder.__setitem__("text", text),
+            should_cancel=should_cancel,
         )
         try:
             pipeline.run(query)
         finally:
-            self.verify_finished.emit(request_id, final_holder["text"])
-            if pipeline.keep_browser:
-                pass
-            else:
+            cancelled = should_cancel()
+            if not cancelled:
+                self.verify_finished.emit(request_id, final_holder["text"])
+            if cancelled or not pipeline.keep_browser:
                 self._close_session()
 
     def _do_operation(self, goal: str, ask_llm: AskLLM) -> None:

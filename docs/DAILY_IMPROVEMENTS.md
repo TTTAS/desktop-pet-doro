@@ -424,3 +424,30 @@ python scripts/repo_map.py --check
 1. 執行中查證在搜尋、開來源頁與模型整理等階段之間合作取消，優先避免清除後繼續進入下一個耗時階段。
 2. 分頁陪伴設定改用共用原子保存機制，並補齊連線／設定儲存失敗回復測試。
 3. 延續 Windows 實機、素材整批替換及缺 rembg 的 AI 去背驗證項目。
+
+## 2026-11-30（台北時間，第十七輪）：執行中查證在階段之間合作取消
+
+- 起始版本：`9fc4a8c`，工作樹乾淨。本輪執行時間為 2026-11-29 19 時 UTC／台北 11-30 凌晨。接續上一輪，確認排隊取消無法阻止已開始的查證繼續讀多個來源與呼叫模型。
+- 候選評估：優先替查證的搜尋、開頁、讀取與模型整理加入取消檢查，因為它跨多個耗時階段，能避免已無用途的後續工作。直接中斷傳輸及一般讀頁／開站的合作取消仍留待後續；分頁設定原子保存列為下一個獨立改進方向。
+- 改進：每次查證建立獨立 Event，工作執行緒取走待執行登記時，同一把鎖內註冊執行中取消訊號，避免排隊轉執行的空窗。clear_history 改呼叫 cancel_request：排隊工作直接淘汰，執行中查證只設定該筆取消訊號。既有 cancel_pending_request 保留僅取消排隊工作的契約；網站操作的取消旗標與查證彼此獨立。
+- 查證流程：開始、搜尋返回（含失敗）、取得／開啟 session、每個來源導航與 snapshot 之間，以及模型整理前後都檢查取消；已取消就返回，不繼續下一個來源或生成備援台詞。runtime 抑制取消工作的完成回覆，並在原瀏覽器執行緒清理 session；工作正常完成或例外都會移除取消登記。未取消的成功查證維持既有留頁行為。
+- 參考：[AnyIO：Reacting to cancellation in worker threads](https://anyio.readthedocs.io/en/stable/threads.html#reacting-to-cancellation-in-worker-threads) 讓同步工作主動檢查取消狀態；Python 無法安全強制中止執行中的執行緒。本輪採相同的合作檢查概念，以現有 threading.Event 與 Qt／WebRuntime 架構實作，沒有新增套件或改用另一個執行緒池。
+- 驗證：新增 **15 個案例**。第一批 14 個新案例在修正前均失敗（加上既有案例為 **14 failed、9 passed**）；修正後相關查證／runtime／清除回歸 **64 passed**，再補一個查證例外清理案例。涵蓋各階段取消、搜尋／模型失敗時取消、不發舊答案、正常流程不受影響、例外後取消登記移除。以真背景執行緒及 Event 控制搜尋／snapshot／模型暫停，再透過真 ChatOrchestrator.clear_history 取消，驗證 session 清理在 worker、新查證能接續、網站操作不會重設舊查證取消訊號。聊天、上網、模型、分頁陪伴、動作及相關 UI 合計 **409 passed**。
+- 檢查：Black、Ruff、`git diff --check` 與 repo 地圖檢查通過；上網職責及地圖已更新。
+- 邊界：目前所在階段的阻塞呼叫仍須完成或逾時，搜尋 provider 的內部備援及模型結構驗證重試尚未逐步接收取消訊號；這次保證不再進入後續查證階段。一般讀頁／開站仍只有排隊取消及舊結果隔離。未連線真實瀏覽器／搜尋／LLM，Windows 實機驗證仍待完成。
+
+### 第十七輪驗證重跑
+
+```sh
+cd /workspace/desktop-pet-doro
+PYTHONPATH=. QT_QPA_PLATFORM=offscreen /workspace/.doro-test-venv/bin/python /workspace/.doro-cloud/run_tests.py tests/core/chat tests/core/web tests/core/llm tests/core/presence tests/core/action tests/ui/test_floating_chat.py tests/ui/dialogs/test_chat_settings_dialog.py tests/ui/test_companion_app.py -o addopts= -q
+/workspace/.doro-test-venv/bin/python -m black --check doro_app/core/chat/orchestrator.py doro_app/core/web/runtime.py doro_app/core/web/verify.py tests/core/web/test_runtime.py tests/core/web/test_verify_cancellation.py
+/workspace/.doro-test-venv/bin/python -m ruff check doro_app/core/chat/orchestrator.py doro_app/core/web/runtime.py doro_app/core/web/verify.py tests/core/web/test_runtime.py tests/core/web/test_verify_cancellation.py
+python scripts/repo_map.py --check
+```
+
+### 接續候選（第十七輪）
+
+1. 分頁陪伴設定改用共用原子保存機制，並補齊連線／設定儲存失敗回復測試。
+2. 評估一般讀頁／開站及查證內部搜尋備援、模型重試的取消檢查；同時處理關閉程式時的取消生命週期。
+3. 延續 Windows 實機、素材整批替換及缺 rembg 的 AI 去背驗證項目。

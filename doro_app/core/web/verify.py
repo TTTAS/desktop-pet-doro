@@ -151,6 +151,7 @@ class VerifyPipeline:
         emit_final: Callable[[object], None],
         *,
         max_sources: int = DEFAULT_MAX_SOURCES,
+        should_cancel: Callable[[], bool] | None = None,
     ) -> None:
         self._search = search_provider
         self._session_provider = session_provider
@@ -158,16 +159,21 @@ class VerifyPipeline:
         self._progress = emit_progress
         self._final = emit_final
         self._target = max(1, int(max_sources))
+        self._should_cancel = should_cancel or (lambda: False)
         self.found_urls: list[str] = []
         self.keep_browser = False
 
     def run(self, query: str) -> None:
+        if self._should_cancel():
+            return
         query = (query or "").strip()
         if not query:
             self._final("人要doro查什麼呀？再說清楚一點嘛～")
             return
 
         self._emit_progress("doro 上網幫你找找看…📡")
+        if self._should_cancel():
+            return
         _dbg(f"search: {query}")
         try:
             raw = self._search.search(query, MAX_RESULTS)
@@ -175,6 +181,8 @@ class VerifyPipeline:
             _dbg(f"search provider raised: {exc}")
             raw = []
 
+        if self._should_cancel():
+            return
         backend = search_backend_name(self._search)
         _dbg(f"search via {backend}: raw={len(raw)}")
         if raw:
@@ -188,6 +196,8 @@ class VerifyPipeline:
             return
 
         tab_reads = self._open_and_read(self.found_urls[:MAX_OPEN_TABS])
+        if self._should_cancel():
+            return
 
         chosen: list[dict] = []
         seen_urls: set[str] = set()
@@ -217,18 +227,24 @@ class VerifyPipeline:
             return
 
         _dbg(f"比對 {len(sources)} 個來源")
+        if self._should_cancel():
+            return
         try:
             # 答覆可能是字串或已驗證的角色回覆；pipeline 只看有沒有答案。
             answer = self._ask_llm(build_verify_prompt(query, sources))
         except Exception as exc:
             print(f"[doro verify] llm failed: {exc}", flush=True)
             answer = None
+        if self._should_cancel():
+            return
         if isinstance(answer, str):
             answer = answer.strip()
         _dbg(f"answer: {'yes' if answer else 'none'}")
         self._final(answer or _fallback_speech(sources))
 
     def _emit_progress(self, text: str) -> None:
+        if self._should_cancel():
+            return
         try:
             self._progress(text)
         except Exception as exc:
@@ -303,23 +319,35 @@ class VerifyPipeline:
         )
 
     def _open_and_read(self, urls: list[str]) -> list[SearchResult]:
-        if not urls:
+        if not urls or self._should_cancel():
             return []
         self._emit_progress("doro 把找到的頁打開給你看…")
+        if self._should_cancel():
+            return []
         print(f"[doro verify] open after pick: {urls}", flush=True)
         session = self._session_provider()
+        if self._should_cancel():
+            return []
         err = session.ensure_open()
+        if self._should_cancel():
+            return []
         if err:
             print(f"[doro verify] open failed: {err}", flush=True)
             return []
         out: list[SearchResult] = []
         opened = 0
         for i, url in enumerate(urls):
+            if self._should_cancel():
+                return out
             print(f"[doro verify] open: {url}", flush=True)
             if not self._open_tab(session, url, extra=(i > 0)):
                 continue
             opened += 1
+            if self._should_cancel():
+                return out
             view = self._snapshot(session, wait_idle=False)
+            if self._should_cancel():
+                return out
             filled = self._view_as_result(view)
             if filled is not None:
                 out.append(filled)
