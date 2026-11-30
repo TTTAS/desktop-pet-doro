@@ -10,6 +10,7 @@ from pathlib import Path
 
 from PySide6 import QtCore
 
+from ...utils.atomic_file import write_text_atomically
 from .bridge import PresenceBridge
 from .models import EventGate, PageEvent
 
@@ -111,20 +112,20 @@ class PresenceController(QtCore.QObject):
             else:
                 self.status = "已停用分頁分享"
             self._path.parent.mkdir(parents=True, exist_ok=True)
-            temporary = self._path.with_suffix(".tmp")
-            temporary.write_text(json.dumps(candidate, ensure_ascii=False), encoding="utf-8")
-            temporary.replace(self._path)
+            write_text_atomically(self._path, json.dumps(candidate, ensure_ascii=False))
         except Exception:
             if self._bridge:
                 self._bridge.shutdown()
                 self._bridge = None
             self.settings = previous
-            self.status = "設定未套用，請檢查埠號與配對資料"
+            self.status = "設定未套用，已保留原設定。"
             if previous["enabled"]:
                 try:
                     self._start_bridge()
                 except (ImportError, OSError, ValueError):
-                    pass
+                    self.status = "設定未套用，原設定已保留，但分頁連線無法恢復，請重試。"
+                else:
+                    self.status = "設定未套用，已恢復原設定，等待擴充重新連線。"
             raise
 
     @property
@@ -156,7 +157,9 @@ class PresenceController(QtCore.QObject):
 
     @QtCore.Slot(object)
     def _on_page(self, page):
-        if self._closed:
+        # A stopped receiver may still have queued disconnect notifications.
+        # With no live bridge, preserve disabled/recovery-failure status.
+        if self._closed or self._bridge is None:
             return
         # Receive events from the bridge but use its current authoritative page;
         # queued events from a disconnected/replaced client cannot restore it.

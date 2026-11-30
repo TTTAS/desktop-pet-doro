@@ -451,3 +451,30 @@ python scripts/repo_map.py --check
 1. 分頁陪伴設定改用共用原子保存機制，並補齊連線／設定儲存失敗回復測試。
 2. 評估一般讀頁／開站及查證內部搜尋備援、模型重試的取消檢查；同時處理關閉程式時的取消生命週期。
 3. 延續 Windows 實機、素材整批替換及缺 rembg 的 AI 去背驗證項目。
+
+## 2026-11-30（台北時間，第十八輪）：分頁陪伴設定保存與失敗回復
+
+- 起始版本：`e7d6fd3`，工作樹乾淨。接續前次候選，確認 PresenceController 自行使用固定 `presence.tmp` 寫入，替換失敗會殘留暫存檔，也會覆蓋同名既有檔案；設定視窗把所有 OSError 一律提示成 web 依賴／埠號問題。
+- 候選評估：本輪優先統一分頁設定的保存機制並補齊回復測試，範圍可完整驗證，能減少設定損壞與難以判讀的儲存失敗。讀頁／開站合作取消、關閉程式時的工作生命週期仍保留後續。
+- 改進：沿用 write_text_atomically，在同目錄使用獨立暫存檔，完整寫入、flush／fsync 並關閉後才替換正式檔；失敗清理本次暫存檔，不覆寫或刪除既有的同名 `presence.tmp`。保存失敗仍依既有流程停止候選接收器、恢復記憶體中的原設定及原連線。
+- 失敗狀態：明確區分原設定已保留、原連線已重新啟動，以及原設定保留但連線無法恢復。修正已停止接收器的 Qt 排隊斷線事件：沒有活躍 bridge 時不再用「沒有分頁」覆蓋停用或回復失敗狀態。設定視窗立即同步狀態，提示也納入設定檔寫入權限；錯誤時保留欄位供重試，成功後才關閉。
+- 參考：[Qt QSaveFile](https://doc.qt.io/qt-6/qsavefile.html) 的完整寫入暫存檔、成功才 commit、失敗丟棄暫存檔設計。Doro 使用已有的 Python 共用原子保存工具，避免再維護另一套儲存邏輯。
+- 驗證：新增 **11 個案例**，初次 **10 failed、1 passed**；修正後分頁陪伴、設定介面及既有原子保存案例 **56 passed**。涵蓋部分寫入／fsync／replace 失敗、啟用及停用保存失敗、首次保存、原檔逐位元保留、暫存清理與既有暫存檔保護、原配對資訊及連線恢復、新埠啟動失敗、恢復舊連線失敗、失敗後重試及 UI 保留修改。另擴充恢復失敗案例重現排隊斷線通知覆蓋狀態，再修正並重跑。聊天、模型、分頁陪伴、原子保存及相關 UI 最終 **218 passed**。
+- 檢查：Black、Ruff、`git diff --check` 及 repo 地圖檢查通過，分頁陪伴職責已同步。
+- 邊界：這是單一設定檔的原子替換，不保證斷電耐久性或磁碟設定與網路服務跨資源交易；舊連線若因埠被占用而無法恢復，會保留舊設定並顯示需重試。故障注入使用受控 bridge 與真暫存檔，未測試真實瀏覽器擴充的重新配對或 Windows 實機。
+
+### 第十八輪驗證重跑
+
+```sh
+cd /workspace/desktop-pet-doro
+PYTHONPATH=. QT_QPA_PLATFORM=offscreen /workspace/.doro-test-venv/bin/python /workspace/.doro-cloud/run_tests.py tests/core/chat tests/core/presence tests/core/llm tests/core/state/test_atomic_persistence.py tests/ui/dialogs/test_presence_dialog.py tests/ui/test_companion_app.py -o addopts= -q
+/workspace/.doro-test-venv/bin/python -m black --check doro_app/core/presence/controller.py doro_app/ui/dialogs/presence_dialog.py tests/core/presence/test_settings.py tests/ui/dialogs/test_presence_dialog.py
+/workspace/.doro-test-venv/bin/python -m ruff check doro_app/core/presence/controller.py doro_app/ui/dialogs/presence_dialog.py tests/core/presence/test_settings.py tests/ui/dialogs/test_presence_dialog.py
+python scripts/repo_map.py --check
+```
+
+### 接續候選（第十八輪）
+
+1. WebRuntime 關閉時的排隊／執行中工作取消與拒收新工作，避免退出後仍啟動瀏覽器或搜尋。
+2. 一般讀頁／開站，以及查證內部搜尋備援、模型重試的取消檢查。
+3. 延續 Windows 實機、瀏覽器擴充重新連線、素材整批替換及缺 rembg 的 AI 去背驗證項目。
