@@ -505,3 +505,29 @@ python scripts/repo_map.py --check
 1. Windows 實機驗證播放中素材增刪；若再出現占用，記錄具體檔案與步驟，區分外部程式鎖檔及其他未釋放讀取者。
 2. 動作管理刪除 movement／transition 的例外路徑目前將 exception 視為成功；另行修正錯誤回報與狀態持久化失敗的回復，避免畫面誤報刪除成功。
 3. 接續 WebRuntime 關閉生命週期與一般讀頁／開站取消；保留缺 rembg 的 AI 去背實測項目。
+
+## 使用者回報追蹤（第二十輪）：刪除保存失敗保留原項目
+
+- 起始版本：`a5e60d8`，工作樹乾淨。接續動作／state 增刪占用回報：上一輪釋放播放器的原檔，本輪處理設定檔仍被占用或無權限寫入時的資料一致性與錯誤提示。
+- 候選評估：Windows 實機重現需要對應環境；新增 movement／transition 的保存失敗、WebRuntime 關閉生命週期也值得處理。本輪優先修正可重現的刪除缺陷：state 先切換及移除記憶體資料才保存，movement 吞掉保存例外並回報成功，transition 保存失敗也已移除索引，動作管理視窗更將例外視為成功。
+- 改進：三種刪除皆先保存不含目標的候選資料，成功才變更執行中集合、索引、目前姿勢及素材；保存失敗傳遞 ConfigSaveError，原項目、設定、摘要、素材與事件保持不變，可直接重試。維持不存在／受保護項目的 False 語意，並統一正規化刪除鍵值。
+- 介面：動作管理視窗顯示實際錯誤；無論成功、False 或例外都重建卡片，讓失敗後仍能操作原項目。取消確認不觸碰資料或卡片。
+- 參考：[Django 交易文件](https://docs.djangoproject.com/en/4.1/topics/db/transactions/) 說明儲存回滾不會自動還原記憶體物件，並建議將副作用延後至提交成功。Doro 沿用現有 JSON repository，先保存候選集合，避免失敗後重建姿勢與移動／轉場索引。
+- 驗證：新增 6 個真 repository 檔案故障案例（state／movement／transition × 最後一筆 unlink 失敗／仍有其他項目的 replace 失敗），檢查原設定 bytes、素材、摘要、目前姿勢、索引、事件，以及解除故障後重試。以 6 個 Qt 案例取代動作視窗 placeholder，涵蓋例外、False、取消及重試。初次 **10 failed、2 passed**，修正後 **12 passed**；完整 UI、state、action 與狀態生命週期 **671 passed**。Black、Ruff、repo 地圖及 diff 檢查通過。
+- 邊界：這次保證設定保存失敗時不提前變更執行中資料；不是跨設定檔、摘要、回呼和素材的完整交易。保存成功後仍沿用既有素材清理與 state 延後刪除機制。Windows 實機及外部程式鎖檔尚待驗證。
+
+### 第二十輪驗證重跑
+
+```sh
+cd /workspace/desktop-pet-doro
+PYTHONPATH=. QT_QPA_PLATFORM=offscreen /workspace/.doro-test-venv/bin/python /workspace/.doro-cloud/run_tests.py tests/ui tests/core/state tests/core/action tests/integration/test_state_lifecycle.py -o addopts= -q
+/workspace/.doro-test-venv/bin/python -m black --check doro_app/core/state/service.py doro_app/ui/dialogs/move_state/manager_dialog.py tests/core/state/test_remove_persistence.py tests/ui/dialogs/move_state/test_manager_dialog.py
+/workspace/.doro-test-venv/bin/python -m ruff check doro_app/core/state/service.py doro_app/ui/dialogs/move_state/manager_dialog.py tests/core/state/test_remove_persistence.py tests/ui/dialogs/move_state/test_manager_dialog.py
+python scripts/repo_map.py --check
+```
+
+### 接續候選（第二十輪）
+
+1. 檢查 add_move_state／add_transition 的保存失敗：目前仍先改記憶體，再吞例外或回傳 False；應連同新增／編輯視窗一起驗證回復與重試。
+2. Windows 實機驗證播放中素材增刪，記錄仍占用的檔案與操作步驟；檢查轉場素材清理失敗後的重試機制。
+3. 接續 WebRuntime 關閉生命週期與一般讀頁／開站取消；保留缺 rembg 的 AI 去背實測項目。

@@ -769,13 +769,21 @@ class StateService:
 
         Returns:
             True if removed, False if protected or not found
+
+        Raises:
+            ConfigSaveError: Removal could not be saved; the state is retained.
         """
         key = normalize_state_key(key)
         if self._states.get(key) is None or self._states.is_protected(key):
             logger.warning(f"Cannot remove state '{key}': protected or not found")
             return False
 
-        # Doro's own window keeps the current state's GIF open; switch away first.
+        # Commit the candidate before changing the live state or its assets.
+        candidate_states = self._states.items()
+        del candidate_states[key]
+        self._state_repo.save_all(candidate_states, set(self._states.protected_keys()))
+
+        # Switch away from the removed state before cleaning up its assets.
         if self.get_current_state_key() == key:
             fallback = next(
                 (
@@ -791,12 +799,6 @@ class StateService:
         self._states.remove(key)
         logger.info(f"Removed state '{key}'")
 
-        # Persist before touching files: a locked file must not leave the state
-        # removed in memory but still saved in the config (it came back on restart).
-        self._state_repo.save_all(
-            self._states.items(),
-            set(self._states.protected_keys()),
-        )
         self.write_state_list()
 
         self._delete_state_gifs(key)
@@ -1037,14 +1039,15 @@ class StateService:
         return stored if stored is not None else move_state
 
     def remove_move_state(self, key: str) -> bool:
-        """Remove a movement state."""
-        if not self._move_states.remove(key):
+        """Remove a movement state; raise ConfigSaveError without mutation on save failure."""
+        key = normalize_state_key(key)
+        candidate_states = self._move_states.items()
+        if key not in candidate_states:
             return False
 
-        try:
-            self._move_repo.save_all(self._move_states.items())
-        except ConfigSaveError as e:
-            logger.error(f"Failed to save move states: {e}")
+        del candidate_states[key]
+        self._move_repo.save_all(candidate_states)
+        self._move_states.remove(key)
         self.write_state_list()
         return True
 
@@ -1063,18 +1066,17 @@ class StateService:
         return True
 
     def remove_transition(self, key: str) -> bool:
-        """Remove a transition state and its GIF files."""
-        if not self._transition_coordinator.remove(key):
+        """Remove a transition and its GIFs; retain both if saving raises ConfigSaveError."""
+        key = normalize_state_key(key)
+        candidate_transitions = self._transition_coordinator.get_all_items()
+        if key not in candidate_transitions:
             return False
 
-        # Persist removal first so the transition stays deleted even if
-        # GIF cleanup fails (e.g. file-locked on Windows).
+        # Keep the live collection and its lookup index intact until saved.
+        del candidate_transitions[key]
         if self._transition_repo:
-            try:
-                self._transition_repo.save_all(self._transition_coordinator.get_all_items())
-            except ConfigSaveError as e:
-                logger.error(f"Failed to save transitions: {e}")
-                return False
+            self._transition_repo.save_all(candidate_transitions)
+        self._transition_coordinator.remove(key)
 
         # Clean up GIF files (best-effort)
         try:

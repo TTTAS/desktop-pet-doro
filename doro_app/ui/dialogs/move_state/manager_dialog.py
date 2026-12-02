@@ -533,15 +533,17 @@ class MoveStateManagerDialog(FramelessDialog):
                     success = self.service.remove_move_state(key)
                 else:
                     success = self.service.remove_transition(key)
-            except Exception:
-                success = True
-
-            if success:
-                self._populate()
-            else:
+            except Exception as exc:
                 QtWidgets.QMessageBox.warning(
-                    self, "Remove action", f"Failed to remove {action_type_text}."
+                    self, "Remove action", f"Failed to remove {action_type_text}: {exc}"
                 )
+            else:
+                if not success:
+                    QtWidgets.QMessageBox.warning(
+                        self, "Remove action", f"Failed to remove {action_type_text}."
+                    )
+            finally:
+                self._populate()
 
     def _on_manage_movement_gifs(self, key: str):
         from ..state.gif_gallery_dialog import GifGalleryDialog, apply_gallery_changes
