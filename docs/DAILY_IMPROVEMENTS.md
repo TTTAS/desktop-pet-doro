@@ -478,3 +478,30 @@ python scripts/repo_map.py --check
 1. WebRuntime 關閉時的排隊／執行中工作取消與拒收新工作，避免退出後仍啟動瀏覽器或搜尋。
 2. 一般讀頁／開站，以及查證內部搜尋備援、模型重試的取消檢查。
 3. 延續 Windows 實機、瀏覽器擴充重新連線、素材整批替換及缺 rembg 的 AI 去背驗證項目。
+
+## 使用者回報追蹤（第十九輪）：播放中的素材不再占用原檔
+
+- 起始版本：`865a252`，工作樹乾淨。使用者補充：過去新增／刪除動作或 state，偶爾出現資源被占用、不能刪除，不確定是否已修。依此把優先順序從 WebRuntime 關閉改回素材生命週期；期間收到的自動化觸發接續同一問題，未重複啟動另一套工作。
+- 查核：既有修正已涵蓋圖庫／管理卡片預覽釋放、切換姿勢後舊 QMovie 回收，以及整個 state 刪除失敗後的重試。但正在播放的 QMovie(filename) 仍持有來源 QFile；以實際 stand.gif 播放並檢查 `/proc/self/fd` 確認來源仍開啟，CacheAll 也不會釋放它。這是 Windows 編輯／刪除當前素材時仍可能被 Doro 自己阻擋的一條路徑。
+- 改進：GifPlayer 先讀取來源 bytes 並關檔，改以 QBuffer 提供可 seek 的記憶體快照給 QMovie。buffer 由 movie 擁有，播放與循環不再讀來源檔；停止／清除時立即關閉並清空 encoded buffer，再交 Qt 延後銷毀 movie。來源不存在、不可讀或格式無效仍回傳失敗，不留下登記。主畫面、動作覆蓋動畫、轉場、圖庫皆沿用此入口；陪伴設定原本自行建立 QMovie，也改接共用播放器。
+- 相容：buffered movie 不再提供檔案型 fileName，故以來源 metadata 和 movie_source_path 保留素材識別，腳底校正仍沿用原路徑；保留舊檔案型 movie 及沒有來源資訊的 renderer 替身相容。新增或移除素材後，已在播放的快照可完成顯示，下一次載入才反映新檔案。
+- 參考：[Qt QMovie](https://doc.qt.io/qt-6/qmovie.html) 支援從已開啟、可讀的 QIODevice 解碼動畫；此輪使用 QBuffer，讓播放器與可編輯檔案的生命週期分開，避免每個編輯入口都必須猜測還有哪些視窗在播放相同檔案。
+- 驗證：將原本僅 mock QMovie 的播放器測試改為 8 個真 Qt／雙影格測試，初次 **5 failed、3 passed**。涵蓋 CacheNone／CacheAll、來源檔描述符釋放、播放中改名／替換／刪除、來源消失後讀取後續影格與回到首格、垃圾回收後 device 存活、縮放、無效／不存在／不可讀素材，以及停止時 buffer 回收。另新增 6 個主畫面播放期間 pose／click／pet_click 增刪整合案例，及 1 個腳底來源識別／陪伴預覽案例；針對性 **79 passed**。完整 UI、state、action 與狀態生命週期首輪發現一個無來源 renderer 替身相容問題，修正後 **660 passed**。
+- 檢查：Black、Ruff、`git diff --check` 與 repo 地圖檢查通過；GIF 與來源識別職責及舊預覽註解已同步。
+- 邊界：Linux 下實測來源檔已關閉，並做真檔案增刪及 Qt 播放驗證；尚未在 Windows 實機重現／驗證使用者當時的完整操作，不能宣稱所有占用問題都已消失。外部程式仍可能鎖檔。代價是每個活躍 movie 多保留一份壓縮動畫 bytes，停止時即釋放；不新增永久快取。既有 state 延後刪除重試保留。
+
+### 第十九輪驗證重跑
+
+```sh
+cd /workspace/desktop-pet-doro
+PYTHONPATH=. QT_QPA_PLATFORM=offscreen /workspace/.doro-test-venv/bin/python /workspace/.doro-cloud/run_tests.py tests/ui tests/core/state tests/core/action tests/integration/test_state_lifecycle.py -o addopts= -q
+/workspace/.doro-test-venv/bin/python -m black --check doro_app/ui/components/gif_player.py doro_app/ui/window.py doro_app/ui/controllers/sprite_controller.py doro_app/ui/dialogs/companion_dialog.py doro_app/ui/dialogs/state/manager_dialog.py doro_app/ui/dialogs/state/gif_gallery_dialog.py tests/ui/components/test_gif_player.py tests/ui/dialogs/test_action_galleries.py tests/ui/test_companion_preferences.py
+/workspace/.doro-test-venv/bin/python -m ruff check doro_app/ui/components/gif_player.py doro_app/ui/window.py doro_app/ui/controllers/sprite_controller.py doro_app/ui/dialogs/companion_dialog.py doro_app/ui/dialogs/state/manager_dialog.py doro_app/ui/dialogs/state/gif_gallery_dialog.py tests/ui/components/test_gif_player.py tests/ui/dialogs/test_action_galleries.py tests/ui/test_companion_preferences.py
+python scripts/repo_map.py --check
+```
+
+### 接續候選（第十九輪）
+
+1. Windows 實機驗證播放中素材增刪；若再出現占用，記錄具體檔案與步驟，區分外部程式鎖檔及其他未釋放讀取者。
+2. 動作管理刪除 movement／transition 的例外路徑目前將 exception 視為成功；另行修正錯誤回報與狀態持久化失敗的回復，避免畫面誤報刪除成功。
+3. 接續 WebRuntime 關閉生命週期與一般讀頁／開站取消；保留缺 rembg 的 AI 去背實測項目。

@@ -28,6 +28,7 @@ from ..core.state import StateService
 from ..utils.config_manager import ConfigManager
 from ..utils.logger import get_logger
 from .components.bubble_controller import BubbleController
+from .components.gif_player import movie_source_path
 from .events.mouse_event_handler import MouseEventHandler
 from .layout.layout_manager import WindowLayoutManager
 from .rendering.design_tokens import tokens
@@ -370,7 +371,7 @@ class DoroWindow(QtWidgets.QWidget):
         """Identity of the GIF defining contact geometry, never a gesture overlay."""
         movie = getattr(self._sprite_renderer, "base_movie", None)
         try:
-            filename = movie.fileName() if movie is not None and hasattr(movie, "fileName") else ""
+            filename = movie_source_path(movie)
         except RuntimeError:  # A shutdown/layout signal can outlive the QMovie.
             return ""
         if not filename:

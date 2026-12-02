@@ -37,6 +37,51 @@ def gallery_services(real_state_service, temp_gif_storage, tmp_path):
     return state, action, repo, sources
 
 
+@pytest.mark.parametrize("key", ["pose", "click", "pet_click"])
+@pytest.mark.parametrize("operation", ["add", "remove"])
+def test_edit_assets_while_main_sprite_is_playing(gallery_services, key, operation):
+    from PySide6 import QtCore
+
+    from doro_app.ui.controllers.sprite_controller import SpriteController
+    from doro_app.ui.viewmodels.doro_viewmodel import DoroViewModel
+
+    state, action, _repo, sources = gallery_services
+    if key == "pose":
+        assert state.set_gif(key, sources[0])
+        add = lambda path: state.add_gif(key, path)
+        remove = lambda name: state.remove_gif(key, name)
+        current_path = lambda: state.get_gif_path(key)
+        paths = lambda: state.list_gif_paths(key)
+        if operation == "remove":
+            assert add(sources[1])  # Keep another GIF, as the pose gallery requires.
+    else:
+        bind = action.bind_click_gif if key == "click" else action.bind_pet_click_gif
+        assert bind(sources[0])
+        add = lambda path: action.add_action_gif(key, path)
+        remove = lambda name: action.remove_action_gif(key, name)
+        current_path = lambda: action.resolve_action_gif_path(key)
+        paths = lambda: action.list_action_gif_paths(key)
+
+    source = current_path()
+    sprite = SpriteController(DoroViewModel())
+    try:
+        assert sprite.load_sprite(source)
+        movie = sprite.renderer.base_movie
+        assert isinstance(movie.device(), QtCore.QBuffer)
+        original_frame = movie.currentImage()
+        if operation == "add":
+            assert add(sources[1])
+            assert len(paths()) == 2
+        else:
+            assert remove(source.name)
+            assert not source.exists()
+        assert movie.jumpToFrame(0)
+        assert movie.currentImage() == original_frame
+    finally:
+        sprite.dispose_all()
+        sprite.gif_player.clear()
+
+
 @pytest.mark.parametrize("key", ["click", "pet_click"])
 def test_legacy_binding_becomes_persistent_random_pool(gallery_services, key, monkeypatch):
     state, action, repo, sources = gallery_services

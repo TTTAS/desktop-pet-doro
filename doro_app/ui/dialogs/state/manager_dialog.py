@@ -313,17 +313,14 @@ class StateManagerDialog(FramelessDialog):
         finally:
             # accept()/reject() call hide(), not close(), so the dialog's
             # closeEvent (and the cleanup it runs) never fires. Release the
-            # preview QMovies' file handles now — before we try to delete any
-            # GIF file — or Windows refuses the unlink with WinError 32.
+            # preview QMovies and their buffers before applying gallery edits.
             dialog.cleanup()
 
         if not accepted:
             return
 
-        # Our own state cards stream these same GIFs via QMovie (a shared
-        # GifPlayer), which keeps the files open and would block the unlink
-        # below on Windows (WinError 32). Release those handles before touching
-        # the files; _populate() at the end rebuilds the previews afresh.
+        # Discard our cards' old animation snapshots before editing files;
+        # _populate() rebuilds previews from the resulting assets.
         apply_gallery_changes(
             dialog,
             self,
@@ -351,8 +348,7 @@ class StateManagerDialog(FramelessDialog):
         if reply != QtWidgets.QMessageBox.StandardButton.Yes:
             return
 
-        # The cards stream every state's GIF via QMovie, which keeps the files
-        # open; Windows then refuses to delete them (WinError 32). Release first.
+        # Release the old card previews before deleting and rebuilding the grid.
         self._gif_player.clear()
         try:
             removed = self.service.remove_state(key)

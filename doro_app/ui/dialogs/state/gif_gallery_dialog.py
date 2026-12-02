@@ -268,7 +268,7 @@ class GifGalleryDialog(FramelessDialog):
             self._refresh_grid()
 
     def cleanup(self) -> None:
-        """Release GIF file handles (call before deleting GIF files)."""
+        """Release preview movies and buffers before applying gallery edits."""
         self._gif_player.clear()
 
     def done(self, result: int) -> None:
