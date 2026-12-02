@@ -1021,19 +1021,18 @@ class StateService:
         distance: float | None = None,
         speed: str = "med",
     ) -> MoveState:
-        """Create or update a movement state."""
+        """Create/update a movement; retain live data if saving raises ConfigSaveError."""
         move_state = MoveState(
-            key=key,
-            state_key=state_key,
+            key=normalize_state_key(key),
+            state_key=normalize_state_key(state_key),
             direction=direction,
             default_distance=distance,
             default_speed=speed,
         )
+        candidate_states = self._move_states.items()
+        candidate_states[move_state.key] = move_state
+        self._move_repo.save_all(candidate_states)
         self._move_states.add(move_state)
-        try:
-            self._move_repo.save_all(self._move_states.items())
-        except ConfigSaveError as e:
-            logger.error(f"Failed to save move states: {e}")
         self.write_state_list()
         stored = self._move_states.get(key)
         return stored if stored is not None else move_state
@@ -1055,14 +1054,17 @@ class StateService:
         self,
         transition: Transition,
     ) -> bool:
-        """Create or update a transition."""
-        self._transition_coordinator.add(transition)
+        """Create/update a transition; retain live data if saving raises ConfigSaveError."""
+        transition = transition.with_changes(
+            key=normalize_state_key(transition.key),
+            from_state=normalize_state_key(transition.from_state),
+            to_state=normalize_state_key(transition.to_state),
+        )
+        candidate_transitions = self._transition_coordinator.get_all_items()
+        candidate_transitions[transition.key] = transition
         if self._transition_repo:
-            try:
-                self._transition_repo.save_all(self._transition_coordinator.get_all_items())
-            except ConfigSaveError as e:
-                logger.error(f"Failed to save transitions: {e}")
-                return False
+            self._transition_repo.save_all(candidate_transitions)
+        self._transition_coordinator.add(transition)
         return True
 
     def remove_transition(self, key: str) -> bool:

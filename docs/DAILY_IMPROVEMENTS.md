@@ -531,3 +531,29 @@ python scripts/repo_map.py --check
 1. 檢查 add_move_state／add_transition 的保存失敗：目前仍先改記憶體，再吞例外或回傳 False；應連同新增／編輯視窗一起驗證回復與重試。
 2. Windows 實機驗證播放中素材增刪，記錄仍占用的檔案與操作步驟；檢查轉場素材清理失敗後的重試機制。
 3. 接續 WebRuntime 關閉生命週期與一般讀頁／開站取消；保留缺 rembg 的 AI 去背實測項目。
+
+## 使用者回報追蹤（第二十一輪）：新增／編輯動作的保存與重試
+
+- 起始版本：`fd1f77e`，工作樹乾淨。延續新增／刪除 action 或 state 的占用回報，選擇上一輪留下的 movement／transition 新增與編輯保存路徑。其他候選為 Windows 實機重現、轉場清理重試與 WebRuntime 關閉生命週期；本輪優先修正已可重現的設定與記憶體不一致。
+- 問題：add_move_state／add_transition 在保存前已修改集合與索引，失敗時吞例外或只回傳 False；移動視窗因此直接關閉，轉場重試會碰到重複名稱。兩個視窗也都先匯入 GIF，可能在設定保存失敗後留下素材，轉場重試還會再次匯入。
+- 改進：以正規化的候選資料保存，成功才更新集合、摘要與索引；ConfigSaveError 傳給視窗顯示真正原因。修正 movement 改綁姿勢後舊姿勢仍被保留為移動專用的問題，同時保留其他動作仍使用的姿勢標記。
+- 介面：先保存設定再匯入動畫。設定失敗保留欄位與所選動畫，且完全不碰素材；設定成功、動畫失敗時保留動作並進入編輯狀態，鎖定名稱與類型、保留選檔供重試，明示取消仍會保留已保存設定。動畫成功才清除待匯入檔案並關閉。轉場多圖沿用以 key 尋找素材，保留既有 legacy GIF 備援綁定；編輯器也統一 key 大小寫與空白，確保素材可被正式名稱找到。
+- 參考：[Django 6.0 交易文件](https://docs.djangoproject.com/en/6.0/topics/db/transactions/) 建議把快取與副作用延後到提交成功，並明確說明後續副作用失敗不等於原設定回滾。本輪採用相同邊界，保留現有 JSON repository，不引入資料庫或完整跨檔案交易。
+- 驗證：新增 **19 個案例**。最初 17 個案例 **16 failed、1 passed**；修正後通過，再加上 2 個部分成功後取消案例。涵蓋新增／覆寫的真 repository replace 故障、磁碟與記憶體一致、索引不提前變更、共用姿勢標記、GIF False／例外、重試不重複素材、保留 legacy 綁定、大小寫名稱及取消結果。完整 UI、state、action、movement 與狀態生命週期 **724 passed**。Black、Ruff、repo 地圖及 diff 檢查通過。
+- 邊界：設定與動畫採部分成功、可重試流程，非全有全無交易；關閉失敗視窗後可從動作管理的 GIFs 入口接續。Windows 實機占用、外部程式鎖檔仍未實測；設定保存成功後摘要／回呼的故障不在本輪交易保證內。
+
+### 第二十一輪驗證重跑
+
+```sh
+cd /workspace/desktop-pet-doro
+PYTHONPATH=. QT_QPA_PLATFORM=offscreen /workspace/.doro-test-venv/bin/python /workspace/.doro-cloud/run_tests.py tests/ui tests/core/state tests/core/action tests/core/movement tests/integration/test_state_lifecycle.py -o addopts= -q
+/workspace/.doro-test-venv/bin/python -m black --check doro_app/core/state/service.py doro_app/core/state/models.py doro_app/ui/dialogs/move_state/edit_dialog.py tests/core/state/test_add_persistence.py tests/ui/dialogs/move_state/test_save_retry.py
+/workspace/.doro-test-venv/bin/python -m ruff check doro_app/core/state/service.py doro_app/core/state/models.py doro_app/ui/dialogs/move_state/edit_dialog.py tests/core/state/test_add_persistence.py tests/ui/dialogs/move_state/test_save_retry.py
+python scripts/repo_map.py --check
+```
+
+### 接續候選（第二十一輪）
+
+1. 檢查同一 from/to 配對有多個 transition 時，編輯或刪除其中之一是否誤清除另一筆的查找索引；確認規則與載入順序一致。
+2. Windows 實機驗證播放中素材增刪，記錄仍占用的檔案與操作步驟；檢查轉場素材清理失敗後的重試機制。
+3. 接續 WebRuntime 關閉生命週期與一般讀頁／開站取消；保留缺 rembg 的 AI 去背實測項目。

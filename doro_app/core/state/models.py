@@ -281,6 +281,8 @@ class MoveStateCollection(BaseCollection[MoveState]):
             default_distance=move_state.default_distance,
             default_speed=move_state.default_speed,
         )
+        # Release the previous pose only when no other movement still uses it.
+        self.remove(key)
         self._items[key] = normalized
         self._movement_only_keys.add(state_key)
 
