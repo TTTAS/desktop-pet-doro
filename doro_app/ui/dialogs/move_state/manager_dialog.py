@@ -550,8 +550,8 @@ class MoveStateManagerDialog(FramelessDialog):
                     QtWidgets.QMessageBox.information(
                         self,
                         "Remove action",
-                        f"已刪除轉場「{key}」，但部分素材尚未清理完成（可能被占用或沒有權限）。"
-                        "關閉此視窗或結束 Doro 時會重試；清理完成前無法重建同名轉場。",
+                        f"已刪除轉場「{key}」，但素材或清理紀錄尚未清理完成（可能被占用或沒有權限）。"
+                        "關閉此視窗、結束 Doro 或下次啟動時會重試；清理完成前無法重建同名轉場。",
                     )
             finally:
                 self._populate()

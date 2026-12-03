@@ -365,8 +365,8 @@ class StateManagerDialog(FramelessDialog):
             QtWidgets.QMessageBox.information(
                 self,
                 "Remove state",
-                f"已刪除狀態「{key}」。它的 GIF 檔案仍被其他程式使用中，"
-                "關閉這個視窗或結束 Doro 時會再自動刪除。",
+                f"已刪除狀態「{key}」，但素材或清理紀錄尚未清理完成（可能被占用或沒有權限）。"
+                "關閉此視窗、結束 Doro 或下次啟動時會重試；清理完成前無法重建同名狀態。",
             )
 
     # ── Lifecycle ──

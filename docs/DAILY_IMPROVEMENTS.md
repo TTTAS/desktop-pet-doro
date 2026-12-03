@@ -608,3 +608,29 @@ python scripts/repo_map.py --check
 1. 持久保存 state／transition 清理紀錄，處理退出時仍占用、重啟後同名重建的情況；同時檢查 state 在舊檔仍鎖定時重建是否需要相同防護。避免以「沒有設定」就刪除未保存新圖庫素材。
 2. Windows 實機驗證播放中素材增刪，記錄仍占用的檔案與操作步驟。
 3. 接續 WebRuntime 關閉生命週期與一般讀頁／開站取消；保留缺 rembg 的 AI 去背實測項目。
+
+## 使用者回報追蹤（第二十四輪）：清理紀錄持久保存與重啟恢復
+
+- 起始版本：`fe1c14b`，工作樹乾淨。優先完成前輪留下的跨重啟缺口；相較 Windows 實機與 WebRuntime 生命週期，本輪可用真設定檔、素材與中斷注入完整驗證。也確認 state 重建原本未阻止鎖住的舊素材繼續被使用。
+- 改進：新增 GifCleanupJournal，由 bootstrap 組裝至 STATE_DIR/pending_gif_deletions.json；state／transition 分開記錄名稱。沿用共用原子寫入，清理意圖成功保存後才刪設定。設定保存失敗時撤銷意圖；撤銷本身失敗仍保留紀錄，下次啟動以原設定存在為依據，只撤銷紀錄、不刪活躍素材。
+- 恢復：啟動載入姿勢、移動、轉場及內建身份後，恢復待清理集合。設定已刪除才清理素材；仍被占用就保留紀錄。清完素材但紀錄無法清除時，也維持待清理狀態並阻擋同名重建／轉場匯入，防止重啟重播舊意圖後刪掉新素材。成功清除紀錄才解除限制。紀錄存放身份、不接受外部檔案路徑；格式／版本錯誤明確報錯，不以空紀錄繼續。
+- 相容與介面：新增圖庫可在保存轉場設定前先匯入，未記錄清理的圖庫不會被啟動恢復掃掉。state 補上舊素材／紀錄清除失敗時的同名重建阻擋。姿勢與動作管理提示更新為可能占用或權限問題，並說明下次啟動會重試。
+- 參考：[SQLite Atomic Commit](https://www.sqlite.org/atomiccommit.html) 在正式資料變動前先保存 journal，以便中斷後判讀。本輪採用「先保存意圖，再變更資料，依目前設定恢復」的順序；不是 SQLite rollback journal 的實作，也不聲稱跨多檔案的資料庫交易保證。
+- 驗證：新增 **22 個恢復案例**，前 18 個初次全失敗，修正後通過，再補未保存圖庫保護及同名姿勢／轉場隔離。涵蓋兩種類型的鎖檔重啟、同名重建與新動畫保留、寫意圖後中斷、刪設定後中斷、journal 寫入失敗、清除紀錄失敗、設定失敗且紀錄撤銷也失敗、無效 JSON／未知版本／錯誤型別。相關 UI、state、action、movement、整合與 smoke 初輪 **795 passed**；加入額外案例與更新提示後只出現一個舊文案斷言，調整後最終 **799 passed**。Black、Ruff、repo 地圖與 diff 檢查通過。
+- 邊界：以單一 Doro 程序使用設定檔為前提，未新增跨程序鎖；共用原子替換不保證硬體斷電時多個檔案的持久順序。舊版本已留下、卻從未記錄清理意圖的素材不會自動掃除，避免誤刪未保存圖庫。損壞／不支援版本的 journal 會阻止啟動並指出檔案，需保留檔案後修復，不能直接忽略。Windows 實機仍待驗證。
+
+### 第二十四輪驗證重跑
+
+```sh
+cd /workspace/desktop-pet-doro
+PYTHONPATH=. QT_QPA_PLATFORM=offscreen /workspace/.doro-test-venv/bin/python /workspace/.doro-cloud/run_tests.py tests/ui tests/core/state tests/core/action tests/core/movement tests/integration/test_state_lifecycle.py tests/integration/test_transition_cleanup.py tests/integration/test_cleanup_recovery.py tests/test_smoke.py -o addopts= -q
+/workspace/.doro-test-venv/bin/python -m black --check doro_app/bootstrap.py doro_app/core/state/cleanup_journal.py doro_app/core/state/service.py doro_app/ui/dialogs/state/manager_dialog.py doro_app/ui/dialogs/move_state/manager_dialog.py tests/integration/test_cleanup_recovery.py tests/ui/dialogs/state/test_manager_dialog.py
+/workspace/.doro-test-venv/bin/python -m ruff check doro_app/bootstrap.py doro_app/core/state/cleanup_journal.py doro_app/core/state/service.py doro_app/ui/dialogs/state/manager_dialog.py doro_app/ui/dialogs/move_state/manager_dialog.py tests/integration/test_cleanup_recovery.py tests/ui/dialogs/state/test_manager_dialog.py
+python scripts/repo_map.py --check
+```
+
+### 接續候選（第二十四輪）
+
+1. 檢查圖庫匯入取消後的未綁定素材如何清楚呈現／讓使用者處理，避免用自動掃描推定所有未綁定檔案可刪。
+2. Windows 實機驗證播放中素材增刪與重啟清理，記錄仍占用的檔案與操作步驟。
+3. 接續 WebRuntime 關閉生命週期與一般讀頁／開站取消；保留缺 rembg 的 AI 去背實測項目。

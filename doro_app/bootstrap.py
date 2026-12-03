@@ -14,6 +14,7 @@ from .core.state import (
     StateService,
     TransitionRepository,
 )
+from .core.state.cleanup_journal import GifCleanupJournal
 from .utils.config_manager import ConfigManager
 from .utils.paths import (
     ACTION_MOVE_DIR,
@@ -90,6 +91,7 @@ def bootstrap_environment() -> BootstrappedDependencies:
         transition_repo,
         transition_gif_repo=transition_gif_repo,
         movement_repo=movement_repo,
+        cleanup_journal=GifCleanupJournal(STATE_DIR / "pending_gif_deletions.json"),
     )
 
     action_repo = ActionRepository(ACTIONS_JSON_PATH)

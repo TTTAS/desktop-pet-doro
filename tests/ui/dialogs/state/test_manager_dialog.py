@@ -158,4 +158,5 @@ class TestStateManagerDialogRemoveState:
 
         dialog._on_remove("xx")
 
-        assert len(notes) == 1 and "仍被其他程式使用中" in notes[0]
+        assert len(notes) == 1 and "尚未清理完成" in notes[0]
+        assert "下次啟動" in notes[0]
