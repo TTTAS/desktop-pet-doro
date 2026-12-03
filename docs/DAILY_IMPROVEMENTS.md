@@ -582,3 +582,29 @@ python scripts/repo_map.py --check
 1. 檢查轉場素材清理失敗後的重試／提示；目前設定刪除已保存，外部鎖檔可能留下素材，再建立同名轉場時須避免誤用。
 2. Windows 實機驗證播放中素材增刪，記錄仍占用的檔案與操作步驟。
 3. 接續 WebRuntime 關閉生命週期與一般讀頁／開站取消；保留缺 rembg 的 AI 去背實測項目。
+
+## 使用者回報追蹤（第二十三輪）：轉場鎖檔清理與同名重建保護
+
+- 起始版本：`08e1758`，工作樹乾淨。接續轉場刪除素材失敗的候選，確認設定刪除成功後，檔案錯誤僅寫日誌，沒有重試紀錄或使用者提示；同名重建可直接沿用未刪掉的動畫。Windows 實機與 WebRuntime 關閉生命週期保留後續，本輪先修可模擬的鎖檔流程。
+- 改進：新增獨立的轉場待清理集合，避免與同名姿勢互相影響；設定保存成功後才清理素材，GifStorageError 或目錄存取 OSError 會記錄重試。沿用 retry_pending_gif_deletions，涵蓋既有程式關閉入口。仍有活躍轉場時不對該名稱進行延後刪檔。
+- 重建保護：本次執行中已知有殘留素材的名稱，在 add_transition 或 add_transition_gif 前先重試清理；失敗拋出具體原因，保留原檔且不發布新設定／匯入新素材。成功後解除限制，後續重試不會誤刪新素材。只處理已知待清理名稱，保留「新增圖庫先匯入、之後保存設定」的合法流程；既有轉場編輯不清理動畫。統一轉場素材 API 的大小寫與空白正規化。
+- 介面：刪除成功但素材清理未完會顯示區別提示。close、reject／done、show_move_state_manager 返回或例外的 finally 都先釋放預覽再重試，避免只依賴 closeEvent 而漏掉隱藏視窗的路徑。
+- 參考：[Kubernetes Finalizers](https://kubernetes.io/docs/concepts/overview/working-with-objects/finalizers/) 以待完成清理條件追蹤資源生命週期。本輪借鑑明確記錄未完成清理、完成前避免重用身份的原則；Doro 仍先保存邏輯刪除，再於本次執行中重試素材清理，沒有引入 Kubernetes 或其持久化機制。
+- 驗證：新增 **10 個整合案例**。初次 9 個案例全失敗，修正後通過，另補目錄存取失敗案例。涵蓋真 GIF 檔模擬 Windows PermissionError、鎖定中反覆重試、解除後清理、同名姿勢隔離、設定／圖庫兩個重建入口阻擋與恢復、新圖庫素材保留、保存失敗不排清理、視窗四種退出路徑。完整 UI、state、action、movement、狀態生命週期與本輪整合測試 **761 passed**。Black、Ruff、repo 地圖及 diff 檢查通過。
+- 邊界：待清理集合與既有 state 機制一樣只存在記憶體。若關閉程式時仍無法刪檔，重啟後不會自動續清理，同名重建仍可能取得殘留素材；下一輪優先設計可持久保存的清理紀錄，且須保護尚未保存設定的新圖庫素材。未做 Windows 實機驗證；本輪以 Linux 上的真檔案與注入 PermissionError 驗證。
+
+### 第二十三輪驗證重跑
+
+```sh
+cd /workspace/desktop-pet-doro
+PYTHONPATH=. QT_QPA_PLATFORM=offscreen /workspace/.doro-test-venv/bin/python /workspace/.doro-cloud/run_tests.py tests/ui tests/core/state tests/core/action tests/core/movement tests/integration/test_state_lifecycle.py tests/integration/test_transition_cleanup.py -o addopts= -q
+/workspace/.doro-test-venv/bin/python -m black --check doro_app/core/state/service.py doro_app/ui/dialogs/move_state/manager_dialog.py tests/integration/test_transition_cleanup.py
+/workspace/.doro-test-venv/bin/python -m ruff check doro_app/core/state/service.py doro_app/ui/dialogs/move_state/manager_dialog.py tests/integration/test_transition_cleanup.py
+python scripts/repo_map.py --check
+```
+
+### 接續候選（第二十三輪）
+
+1. 持久保存 state／transition 清理紀錄，處理退出時仍占用、重啟後同名重建的情況；同時檢查 state 在舊檔仍鎖定時重建是否需要相同防護。避免以「沒有設定」就刪除未保存新圖庫素材。
+2. Windows 實機驗證播放中素材增刪，記錄仍占用的檔案與操作步驟。
+3. 接續 WebRuntime 關閉生命週期與一般讀頁／開站取消；保留缺 rembg 的 AI 去背實測項目。

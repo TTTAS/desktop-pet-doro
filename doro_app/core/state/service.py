@@ -74,6 +74,7 @@ class StateService:
         # States already removed whose GIF files were still open (Windows
         # WinError 32, e.g. a preview was playing them). Retried later.
         self._pending_gif_deletions: set[str] = set()
+        self._pending_transition_gif_deletions: set[str] = set()
         self._transition_gif_repo = transition_gif_repo
         self._transition_repo = transition_repo
         self._movement_repo = movement_repo
@@ -330,20 +331,22 @@ class StateService:
 
     def get_transition_gif_path(self, transition_key: str) -> Path | None:
         """Pick a random transition GIF (subfolder first, single file fallback)."""
-        return self._transition_gif_repo.pick_random_gif(transition_key)
+        return self._transition_gif_repo.pick_random_gif(normalize_state_key(transition_key))
 
     def list_transition_gif_paths(self, transition_key: str) -> list[Path]:
         """List all GIF paths for a transition."""
-        return self._transition_gif_repo.list_gifs(transition_key)
+        return self._transition_gif_repo.list_gifs(normalize_state_key(transition_key))
 
     def add_transition_gif(self, transition_key: str, gif_path: Path) -> bool:
-        """Add a GIF to a transition's multi-GIF collection."""
+        """Add a GIF; raise GifStorageError if old pending artwork cannot be cleared."""
+        transition_key = normalize_state_key(transition_key)
+        self._prepare_transition_recreation(transition_key)
         resource_id = self._add_gif(self._transition_gif_repo, gif_path, transition_key)
         return resource_id is not None
 
     def remove_transition_gif(self, transition_key: str, filename: str) -> bool:
         """Remove a specific GIF from a transition's collection."""
-        return self._transition_gif_repo.remove_gif(transition_key, filename)
+        return self._transition_gif_repo.remove_gif(normalize_state_key(transition_key), filename)
 
     # ═══════════════════════════════════════════════════════════
     # Public API - Action State Registration (Phase 1c)
@@ -813,13 +816,42 @@ class StateService:
         """Removed states whose GIF files could not be deleted yet (file in use)."""
         return frozenset(self._pending_gif_deletions)
 
+    @property
+    def pending_transition_gif_deletions(self) -> frozenset[str]:
+        """Removed transitions whose artwork still needs cleanup in this session."""
+        return frozenset(self._pending_transition_gif_deletions)
+
     def retry_pending_gif_deletions(self) -> None:
-        """Try again to delete GIFs of removed states; call once previews are released."""
+        """Retry removed state/transition artwork once previews are released."""
         for key in sorted(self._pending_gif_deletions):
             if self._states.get(key) is None:
                 self._delete_state_gifs(key)
             else:
                 self._pending_gif_deletions.discard(key)  # re-created: its files are live
+        for key in sorted(self._pending_transition_gif_deletions):
+            if self.get_transition(key) is None:
+                self._delete_transition_gifs(key)
+            else:
+                self._pending_transition_gif_deletions.discard(key)
+
+    def _delete_transition_gifs(self, key: str) -> None:
+        try:
+            self._transition_gif_repo.delete_all_gifs(key)
+        except (GifStorageError, OSError) as exc:
+            logger.warning(f"Transition '{key}' artwork cleanup will be retried: {exc}")
+            self._pending_transition_gif_deletions.add(key)
+        else:
+            self._pending_transition_gif_deletions.discard(key)
+
+    def _prepare_transition_recreation(self, key: str) -> None:
+        # New-action galleries may import before settings are saved. Only clear
+        # known leftovers, never an unregistered gallery's new artwork.
+        if key in self._pending_transition_gif_deletions and self.get_transition(key) is None:
+            self._delete_transition_gifs(key)
+            if key in self._pending_transition_gif_deletions:
+                raise GifStorageError(
+                    f"轉場「{key}」的舊素材尚未清理完成；請關閉占用檔案的程式後重試。"
+                )
 
     def _delete_state_gifs(self, key: str) -> None:
         try:
@@ -1054,12 +1086,13 @@ class StateService:
         self,
         transition: Transition,
     ) -> bool:
-        """Create/update a transition; retain live data if saving raises ConfigSaveError."""
+        """Create/update; raise ConfigSaveError or GifStorageError before publication."""
         transition = transition.with_changes(
             key=normalize_state_key(transition.key),
             from_state=normalize_state_key(transition.from_state),
             to_state=normalize_state_key(transition.to_state),
         )
+        self._prepare_transition_recreation(transition.key)
         candidate_transitions = self._transition_coordinator.get_all_items()
         candidate_transitions[transition.key] = transition
         if self._transition_repo:
@@ -1080,11 +1113,7 @@ class StateService:
             self._transition_repo.save_all(candidate_transitions)
         self._transition_coordinator.remove(key)
 
-        # Clean up GIF files (best-effort)
-        try:
-            self._transition_gif_repo.delete_all_gifs(key)
-        except Exception as e:
-            logger.warning(f"Failed to clean up GIF files for transition '{key}': {e}")
+        self._delete_transition_gifs(key)
 
         return True
 
