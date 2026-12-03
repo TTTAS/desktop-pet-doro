@@ -557,3 +557,28 @@ python scripts/repo_map.py --check
 1. 檢查同一 from/to 配對有多個 transition 時，編輯或刪除其中之一是否誤清除另一筆的查找索引；確認規則與載入順序一致。
 2. Windows 實機驗證播放中素材增刪，記錄仍占用的檔案與操作步驟；檢查轉場素材清理失敗後的重試機制。
 3. 接續 WebRuntime 關閉生命週期與一般讀頁／開站取消；保留缺 rembg 的 AI 去背實測項目。
+
+## 使用者回報追蹤（第二十二輪）：轉場重複配對的索引與優先順序
+
+- 起始版本：`0176c8a`，工作樹乾淨。接續前輪候選，檢查同一 from/to 有多個 transition 的情況。相較 Windows 實機重現、轉場素材清理重試與 WebRuntime 關閉生命週期，此問題已能透過服務操作與真設定檔重現，因此本輪先修復。
+- 問題：TransitionCollection 刪除／改綁任一筆時直接清掉整組起訖索引，其他仍存在的轉場會失效或錯誤退到萬用轉場。修改較早項目的 GIF 綁定也會暫時搶走優先權，但 JSON 項目順序未變，重啟後又改選另一筆。
+- 改進：集合增刪後從正式項目順序重建索引，維持原本載入時「同起訖、設定順序最後一筆優先」的選擇方式。編輯不改 key 順序；移走／刪除優先項目會恢復同組剩餘項目，最後一筆刪除才退到較低優先的萬用轉場。刪除再新增排到最後。精確、指定起點萬用終點、萬用起點指定終點、全萬用的既有層級保持一致。
+- 參考：[pytransitions/transitions](https://github.com/pytransitions/transitions) 對重疊轉場採明確定義順序，只執行第一個匹配者。本輪借鑑「順序必須穩定且可說明」原則，但保留 Doro 已有載入行為的最後一筆優先，避免反轉既有設定；不引入新狀態機依賴。
+- 驗證：新增 **27 個真 repository／服務案例**，初次 **23 failed、4 passed**，修正後 **27 passed**。涵蓋四種起訖型態、優先／非優先項目的刪除／改綁／GIF 綁定編輯、大小寫正規化、重載一致、保存失敗維持原選擇及解除故障後重試、刪除後重加、最後一筆移除後的備援。完整 UI、state、action、movement 與狀態生命週期 **751 passed**。Black、Ruff、repo 地圖及 diff 檢查通過。
+- 邊界：集合修改會 O(n) 重建小型轉場索引，播放查找仍為 O(1)；沒有新增隨機挑選同起訖轉場或優先排序介面。Windows 檔案占用的實機驗證仍待處理。
+
+### 第二十二輪驗證重跑
+
+```sh
+cd /workspace/desktop-pet-doro
+PYTHONPATH=. QT_QPA_PLATFORM=offscreen /workspace/.doro-test-venv/bin/python /workspace/.doro-cloud/run_tests.py tests/ui tests/core/state tests/core/action tests/core/movement tests/integration/test_state_lifecycle.py -o addopts= -q
+/workspace/.doro-test-venv/bin/python -m black --check doro_app/core/state/models.py tests/core/state/test_duplicate_transitions.py
+/workspace/.doro-test-venv/bin/python -m ruff check doro_app/core/state/models.py tests/core/state/test_duplicate_transitions.py
+python scripts/repo_map.py --check
+```
+
+### 接續候選（第二十二輪）
+
+1. 檢查轉場素材清理失敗後的重試／提示；目前設定刪除已保存，外部鎖檔可能留下素材，再建立同名轉場時須避免誤用。
+2. Windows 實機驗證播放中素材增刪，記錄仍占用的檔案與操作步驟。
+3. 接續 WebRuntime 關閉生命週期與一般讀頁／開站取消；保留缺 rembg 的 AI 去背實測項目。

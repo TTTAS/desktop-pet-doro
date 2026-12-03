@@ -78,6 +78,7 @@
   - `models.py`：狀態的資料格式
   - `state_parser.py`：解析狀態設定檔
   - `transition_coordinator.py`、`transition_player.py`：換裝動畫的排程與播放
+- 轉場選擇依序為精確起訖、指定起點→任意終點、任意起點→指定終點、全任意。同一組起訖有多筆時，依設定檔順序選最後一筆；編輯既有 key 不改順序，刪除優先項目後改用同組剩餘的最後一筆。刪除再新增會排到最後，重新載入維持相同結果。
 - 換裝／GIF 管理視窗：`doro_app/ui/dialogs/state/`
 - 精靈檔是 QMovie 動態圖（`.gif` / `.apng` / `.webp`），不是第二套 renderer。
 - 狀態 key 統一 `normalize_state_key()`（strip + lowercase）。重構計畫：`docs/state-refactor-plan.md`。
