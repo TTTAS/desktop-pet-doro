@@ -634,3 +634,30 @@ python scripts/repo_map.py --check
 1. 檢查圖庫匯入取消後的未綁定素材如何清楚呈現／讓使用者處理，避免用自動掃描推定所有未綁定檔案可刪。
 2. Windows 實機驗證播放中素材增刪與重啟清理，記錄仍占用的檔案與操作步驟。
 3. 接續 WebRuntime 關閉生命週期與一般讀頁／開站取消；保留缺 rembg 的 AI 去背實測項目。
+
+## 2026-12-04（台北時間，第二十五輪）：新增轉場圖庫延後匯入與取消
+
+- 起始版本：`ce1f11f`，工作樹乾淨；已確認 FETCH_HEAD 與本機一致。前 24 輪已由使用者要求推上 GitHub，接續同一分支與 PR #73；今後每輪完成也推送並更新 PR，不只保留本機成果。
+- 候選評估：優先檢查前輪留下的未綁定圖庫素材，確認新增轉場在圖庫按 OK 時立即匯入，外層取消或設定保存失敗仍留下無設定的動畫；如果名稱撞到既有轉場，甚至在重複名稱驗證前就改了其素材。Windows 實機與 WebRuntime 生命週期保留後續。
+- 改進：新轉場的多檔圖庫先保存於編輯器的待匯入清單，允許全部移除、重新開啟編輯與取消圖庫修改；外層 OK 驗證及保存設定成功後才真正匯入。取消新轉場不寫入素材；改名以最後確認名稱保存，切到 Movement 不會意外匯入轉場清單。
+- 重試：逐張處理，成功項目從清單移除；False／例外保留失敗項目與錯誤原因。設定及成功動畫明示已保存，圖庫可調整剩餘清單，重試只處理未完成部分；取消保留已成功部分。來源檔案在匯入前仍須存在，沒有額外複製到永久暫存目錄。
+- 相容：GifGalleryDialog 新增可選的 pending_paths，複製清單而不共用可變內容；其餘呼叫者行為不變。既有轉場與移動共用姿勢圖庫仍立即保存，介面明示外層取消不復原圖庫修改。歷史未綁定素材仍不自動掃除。
+- 參考：[Qt QDataWidgetMapper 的 ManualSubmit](https://doc.qt.io/qt-6/qdatawidgetmapper.html) 將修改延後到明確提交，適用可取消的對話框。本輪採同樣互動原則，使用既有圖庫與編輯器清單，不引入新的模型層。
+- 驗證：新增 **9 個 Qt／真 repository 案例**，最初 7 個全失敗，修正後通過，再補既有轉場立即保存與類型切換案例。涵蓋取消無素材殘留、圖庫取消保留草稿、移除全部、設定保存失敗、部分匯入 False／例外及重試／取消、名稱衝突與改名、舊編輯行為。首輪相關測試 **806 passed**，最後 **808 passed**；Black、Ruff、repo 地圖與 diff 檢查通過。
+- 邊界：取消只能丟棄尚未提交的選擇，部分保存後不回滾已成功資料。Windows 實機、AI 去背模型仍未實測。PR 已由 GitHub 端轉為非 draft，保留該狀態，本輪只更新內容及分支。
+
+### 第二十五輪驗證重跑
+
+```sh
+cd /workspace/desktop-pet-doro
+PYTHONPATH=. QT_QPA_PLATFORM=offscreen /workspace/.doro-test-venv/bin/python /workspace/.doro-cloud/run_tests.py tests/ui tests/core/state tests/core/action tests/core/movement tests/integration/test_state_lifecycle.py tests/integration/test_transition_cleanup.py tests/integration/test_cleanup_recovery.py tests/test_smoke.py -o addopts= -q
+/workspace/.doro-test-venv/bin/python -m black --check doro_app/ui/dialogs/move_state/edit_dialog.py doro_app/ui/dialogs/state/gif_gallery_dialog.py tests/ui/dialogs/move_state/test_transition_draft.py
+/workspace/.doro-test-venv/bin/python -m ruff check doro_app/ui/dialogs/move_state/edit_dialog.py doro_app/ui/dialogs/state/gif_gallery_dialog.py tests/ui/dialogs/move_state/test_transition_draft.py
+python scripts/repo_map.py --check
+```
+
+### 接續候選（第二十五輪）
+
+1. 圖庫以檔名識別移除項目，同時選取不同資料夾的同名檔案時可能刪到另一項；應檢查來源身份與縮圖刪除的對應。
+2. Windows 實機驗證播放中素材增刪、重啟清理及新轉場取消流程。
+3. 接續 WebRuntime 關閉生命週期與一般讀頁／開站取消；保留缺 rembg 的 AI 去背實測項目。

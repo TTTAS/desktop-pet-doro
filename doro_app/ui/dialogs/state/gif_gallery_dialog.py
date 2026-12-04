@@ -100,13 +100,14 @@ class GifGalleryDialog(FramelessDialog):
         parent: QtWidgets.QWidget | None = None,
         *,
         allow_empty: bool = False,
+        pending_paths: list[Path] | None = None,
     ):
         super().__init__(f"GIF Gallery - {state_label}", parent)
         self.state_key = state_key
         self._allow_empty = allow_empty
         self._gif_paths = list(gif_paths)
         self._gif_player = GifPlayer()
-        self._added: list[Path] = []  # GIFs to add
+        self._added: list[Path] = list(pending_paths or [])  # GIFs to add on confirmation
         self._removed: list[str] = []  # filenames to remove
         self._thumbnails: list[GifThumbnail] = []
 
