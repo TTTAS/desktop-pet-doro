@@ -661,3 +661,14 @@ python scripts/repo_map.py --check
 1. 圖庫以檔名識別移除項目，同時選取不同資料夾的同名檔案時可能刪到另一項；應檢查來源身份與縮圖刪除的對應。
 2. Windows 實機驗證播放中素材增刪、重啟清理及新轉場取消流程。
 3. 接續 WebRuntime 關閉生命週期與一般讀頁／開站取消；保留缺 rembg 的 AI 去背實測項目。
+
+## 2026-12-04（台北時間，第二十六輪）：圖庫同名項目定位，執行環境阻塞
+
+- 檢查基準：GitHub PR #73 的 `2c33e5b8a2ce744707492d42e4ca67fcd6b2bfa1`。本輪無法讀取本機工作樹，故不宣稱工作樹乾淨；透過 GitHub 讀取 AGENTS.md、repo 地圖、圖庫實作、前次紀錄與新轉場草稿測試。
+- 實際阻礙：選定環境 `ccarenv_b64_Y2NhcmVudl80NDFmMTdmMTdlOWM4MTkxOWY3MjVkZWQ5MDM4YjllNw` 啟動回報 `runtime_settings_apply_failed`，其後使用者環境事件顯示 failed／無法查詢 executor configuration capabilities。管理狀態 API 仍回傳 running/connected，但實際 `pwd` 執行也回報 Selected environment is unavailable；以命令無法執行為準，不能執行 Qt／pytest／repo-map。未任意變更環境設定來猜測修復。
+- 靜態定位：`gif_gallery_dialog.py:67` 的刪除訊號只傳 `self.gif_path.name`；`_on_remove_gif`（241–248 行）先遍歷待新增清單，找到第一個相同 basename 就移除。若待新增清單依序為 A/walk.gif、B/walk.gif，點 B 的縮圖也會移除 A 的選擇。若已有素材與待新增檔案同名，點已有素材也可能先移除待新增項目。這是原始碼判讀，本輪沒有執行 UI 重現。
+- 修正方向：縮圖事件需保留項目身份及來源類型（已有素材／待新增），以對應項目定位操作；顯示名稱繼續可用 basename，tooltip 可加來源路徑。不得只把 basename 改為字串路徑就忽略同一路徑被重複選取的情況。保留 repository 使用既有素材檔名刪除的契約，以及不允許刪除最後一張素材的規則。
+- 必要回歸案例：實際點擊第二張同名縮圖，只移除第二個待新增項目；已有素材與待新增檔案同名時，各自的刪除正確；相同來源重複選取有明確規則；重新排版後事件仍對應正確；取消圖庫保留外層草稿；最後一張限制與 allow_empty 正常。既有草稿測試直接呼叫 `_on_remove_gif(filename)`，需補縮圖按鈕點擊，才能驗證訊號傳遞也正確。
+- 參考：[Qt QAbstractItemModel](https://doc.qt.io/qt-6/qabstractitemmodel.html) 以唯一索引識別項目，顯示角色與身份分開。這裡可採同一原則修正現有 widget 圖庫，不必為此整套改用 model/view。
+- 本輪成果：僅將診斷與接續步驟保存到本文件，透過 GitHub API 提交並讀回確認；沒有修改應用程式碼，也沒有新增或執行測試。前輪的 **808 passed** 仍只對應 `2c33e5b` 的既有程式驗證，不是本輪的結果。
+- 接續：恢復可執行的 Cloud 環境後，先 fetch GitHub 分支（本輪文件提交只在遠端），保留本機使用者修改；完成上述回歸案例、修正、相關 UI／state／action 測試及必要地圖更新後再推送。Windows 實機與 WebRuntime 生命週期候選維持待辦。
