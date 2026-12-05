@@ -698,3 +698,17 @@ python scripts/repo_map.py --check
 1. 檢查圖庫混合已有素材與待新增選擇時，最後一張限制是否在連續移除及確認階段一致。
 2. Windows 實機驗證播放中素材增刪、同名來源、重啟清理及新轉場取消；AI 去背模型仍待實測。
 3. 接續 WebRuntime 關閉生命週期與一般讀頁／開站取消。
+
+## 2026-12-05（第二十八輪）：圖庫空清單與替換失敗路徑定位，環境阻塞
+
+- 檢查基準：GitHub PR #73 的 `c3f7f1cafc6a6ca7911ece4d1b8f747ebbdb1a87`，仍為 open、非 draft。透過 GitHub 讀取 AGENTS.md、repo 地圖、前輪紀錄、圖庫及姿勢管理呼叫者、StateService／GifRepository 與既有最後一張測試；無法讀取本機工作樹，未宣稱本機乾淨。
+- 實際阻礙：`wait_for_environment` 回報 `managed environment was suspended before becoming ready`，隨後環境事件為 failed／無法查詢 executor configuration capabilities；實際 `pwd` 也回報 Selected environment is unavailable。無法執行 Python、Qt、pytest 或 repo-map。GitHub 測試 workflow 僅支援手動觸發，現有工具未提供 dispatch，故本輪沒有替代測試結果。
+- 候選評估：前輪的最後一張限制最貼近素材增刪可靠性，靜態追蹤後發現兩條缺口，優先於新增功能；Windows 實機與 WebRuntime 生命週期維持待辦。
+- 缺口一（靜態判讀，未執行重現）：圖庫原有 A、allow_empty=False → 加入待匯入 B → 移除 A（因 B 被計入剩餘張數而允許）→ 移除 B。待新增分支直接 pop，不檢查最後一張，留下 removed=[A]、added=[]；OK 連到繼承的 accept，沒有最終清單驗證。StateService.remove_gif／GifRepository.remove_gif 也不阻止最後一張刪除，因此不能只依賴目前針對「直接刪唯一原圖」的測試。
+- 缺口二（靜態判讀，未注入失敗）：保留待匯入 B、移除 A 後確認，apply_gallery_changes 先處理全部刪除才新增；B 若已遺失、不可讀或匯入失敗，只彙整警告，已刪的 A 不會恢復。清單裡有一個來源路徑不等於已有一張成功保存的替代素材。
+- 修正方向：統一已有／待新增項目的剩餘張數判斷，在接受對話框時再驗證最終選擇；allow_empty=True 的拖曳／轉場等用途維持可清空，Cancel／Esc／關閉必須仍可退出。需檢查原本已無素材時的取消與修復流程，避免無法離開。
+- 提交邊界方向：對需要保留素材的替換流程，先確認替代素材確實成功保存，再執行會移除最後舊素材的刪除；新增失敗時保留原圖並說明哪些操作未完成。不能只把兩個迴圈交換就宣稱完成：應確認匯入命名不會讓待刪名稱誤指新圖，保留前輪同名來源隔離，並處理部分新增成功／部分失敗與刪除失敗。是否需要 service 層交易應以現有 repository 行為和測試決定，不額外承諾多檔案原子性。
+- 參考：[Qt QDialog 的 Return Value 與 accept／done](https://doc.qt.io/qt-6/qdialog.html#return-value-modal-dialogs) 說明自訂關閉行為可覆寫 accept、reject 或 done；本輪據此建議把最終驗證放在接受邊界，覆蓋 OK／Enter／程式接受，不能只在 closeEvent 檢查。這是修正設計參考，尚未實作。
+- 必要測試：真縮圖按鈕操作「加 B、刪 A、刪 B」；allow_empty True／False；OK／Enter／accept／done(Accepted) 的選定契約；取消可退出且原檔不變；新來源遺失、add_gif 回 False／拋例外時保留最後原圖；部分匯入成功、刪除失敗、同名來源及連續重試。用真暫存素材與 repository 驗證磁碟內容，不只檢查呼叫次數。
+- 本輪成果與驗證：只更新診斷紀錄及 PR 說明，沒有修改應用程式、沒有新增或執行測試。`c3f7f1c` 的 **814 passed** 仍是前輪相關測試結果，未涵蓋本輪新定位路徑，也不是完整專案測試。
+- 接續：環境恢復後先 fetch 同一分支（本輪文件只提交遠端），檢查本機修改，再寫失敗案例、選定可完成修正範圍、跑相關 UI／state／action 與整合測試，更新地圖後推送 PR #73。本輪兩項缺口尚未修復，應優先處理。
