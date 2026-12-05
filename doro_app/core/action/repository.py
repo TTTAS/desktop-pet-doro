@@ -13,6 +13,7 @@ import json
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+from ...utils.atomic_file import write_text_atomically
 from ...utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -114,9 +115,9 @@ class ActionRepository:
         try:
             self._file_path.parent.mkdir(parents=True, exist_ok=True)
             payload = {"actions": [e.to_dict() for e in self._entries.values()]}
-            self._file_path.write_text(
+            write_text_atomically(
+                self._file_path,
                 json.dumps(payload, indent=2, ensure_ascii=False),
-                encoding="utf-8",
             )
             return True
         except OSError as exc:
@@ -146,4 +147,8 @@ class ActionRepository:
             gif_id=gif_id,
             is_builtin=entry.is_builtin,
         )
-        return self.save()
+        if not self.save():
+            # A rejected edit must not become visible or leak into a later save.
+            self._entries[key] = entry
+            return False
+        return True

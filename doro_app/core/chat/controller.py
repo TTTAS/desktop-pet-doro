@@ -144,8 +144,10 @@ class ChatController(QtCore.QObject):
         return bool(self._history)
 
     def clear_history(self):
+        """Forget the conversation and invalidate any reply built from it."""
         self._history.clear()
         self._last_user_message = ""
+        self.cancel_inflight()
 
     def start_request(
         self,
@@ -272,6 +274,9 @@ class ChatController(QtCore.QObject):
         保底邏輯：如果 worker 完成了但還在 inflight（沒收到 result/error），
         視為異常並強制重置。
         """
+        # Cancelled workers finish after their active ID has been reset. Release
+        # their bookkeeping before the stale-ID guard, without touching a new request.
+        self._cancelled_requests.discard(request_id)
         if request_id != self._current_request_id:
             logger.debug(f"Ignoring finished for stale request id={request_id}")
             return

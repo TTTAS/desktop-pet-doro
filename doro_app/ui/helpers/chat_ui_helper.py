@@ -110,7 +110,7 @@ class ChatUIHelper:
         reply = QtWidgets.QMessageBox.question(
             self.window,
             "清除對話紀錄",
-            "確定要清除所有對話紀錄嗎？",
+            "確定要清除所有對話紀錄，並取消尚未顯示的聊天、讀頁、查證與分頁陪伴回覆嗎？",
             QtWidgets.QMessageBox.StandardButton.Yes | QtWidgets.QMessageBox.StandardButton.No,
         )
         if reply == QtWidgets.QMessageBox.StandardButton.Yes:

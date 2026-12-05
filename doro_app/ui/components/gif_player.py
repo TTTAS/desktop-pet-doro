@@ -1,7 +1,7 @@
 """GIF Player - unified QMovie resource management.
 
-This module provides a safe, consistent way to manage QMovie objects
-and prevent memory leaks.
+Movies play from owned memory buffers, so editing a displayed asset never
+requires closing a file held by this player.
 """
 
 from __future__ import annotations
@@ -10,6 +10,16 @@ from pathlib import Path
 
 from PySide6 import QtCore, QtGui
 from typing_extensions import Self
+
+
+def movie_source_path(movie: QtGui.QMovie | None) -> str:
+    """Original asset identity for buffered movies, with legacy file fallback."""
+    if movie is None:
+        return ""
+    source = movie.property("doro_source_path") if hasattr(movie, "property") else None
+    if isinstance(source, str):
+        return source
+    return movie.fileName() if hasattr(movie, "fileName") else ""
 
 
 class GifPlayer:
@@ -55,11 +65,20 @@ class GifPlayer:
         Returns:
             QMovie object if successful, None if invalid
         """
-        if isinstance(path, Path):
-            path = str(path)
-
-        movie = QtGui.QMovie(path)
+        # QMovie(filename) keeps a QFile open throughout playback, even with
+        # CacheAll. Windows then prevents editing the currently displayed asset.
+        try:
+            content = Path(path).read_bytes()
+        except OSError:
+            return None
+        movie = QtGui.QMovie()
+        buffer = QtCore.QBuffer(movie)  # Own the device for the movie's lifetime.
+        buffer.setData(content)
+        buffer.open(QtCore.QIODevice.OpenModeFlag.ReadOnly)
+        movie.setDevice(buffer)
+        movie.setProperty("doro_source_path", str(path))
         if not movie.isValid():
+            self._release(movie)
             return None
 
         movie.setCacheMode(cache_mode)
@@ -82,12 +101,7 @@ class GifPlayer:
             True if movie was found and removed
         """
         if movie in self._movies:
-            movie.stop()
-            # Detach from file immediately so the OS can release the handle.
-            # deleteLater() alone is async and would keep the file locked
-            # until the next event-loop iteration (causes WinError 32).
-            movie.setFileName("")
-            movie.deleteLater()
+            self._release(movie)
             self._movies.remove(movie)
             return True
         return False
@@ -96,16 +110,22 @@ class GifPlayer:
         """Stop and clean up all movies."""
         for movie in self._movies:
             try:
-                movie.stop()
-                # Detach from file immediately so the OS can release the handle.
-                # deleteLater() alone is async and would keep the file locked
-                # until the next event-loop iteration (causes WinError 32).
-                movie.setFileName("")
-                movie.deleteLater()
+                self._release(movie)
             except RuntimeError:
                 # Already deleted
                 pass
         self._movies.clear()
+
+    @staticmethod
+    def _release(movie: QtGui.QMovie) -> None:
+        movie.stop()
+        buffer = movie.device()
+        movie.setFileName("")  # Detach the image reader before freeing its bytes.
+        movie.setProperty("doro_source_path", None)
+        if isinstance(buffer, QtCore.QBuffer):
+            buffer.close()
+            buffer.setData(QtCore.QByteArray())
+        movie.deleteLater()
 
     def count(self) -> int:
         """Get number of active movies."""

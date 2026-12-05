@@ -367,9 +367,36 @@ class TestConfigurationAPI:
         assert orchestrator.settings is mock_controller.settings
 
     def test_clear_history(self, orchestrator, mock_controller):
-        """clear_history delegates to controller."""
+        """Clear also releases the old thinking indicator and answer context."""
+        busy, cleared = [], []
+        orchestrator.busy_cursor_requested.connect(busy.append)
+        orchestrator.bubble_clear_requested.connect(lambda: cleared.append(True))
+        orchestrator._expect_web_answer = True
+        orchestrator._last_user_text = "old question"
         orchestrator.clear_history()
         mock_controller.clear_history.assert_called_once()
+        assert busy == [False]
+        assert cleared == [True]
+        assert not orchestrator._expect_web_answer
+        assert orchestrator._last_user_text == ""
+
+    @pytest.mark.parametrize("activity", ["operate", "new_chat"])
+    def test_clear_history_preserves_other_active_work(
+        self, orchestrator, mock_controller, activity
+    ):
+        busy, cleared = [], []
+        orchestrator.busy_cursor_requested.connect(busy.append)
+        orchestrator.bubble_clear_requested.connect(lambda: cleared.append(True))
+        if activity == "operate":
+            orchestrator._operating = True
+        else:
+            # A cancellation observer can synchronously start another chat.
+            mock_controller.clear_history.side_effect = lambda: setattr(
+                mock_controller, "is_inflight", True
+            )
+        orchestrator.clear_history()
+        assert busy == []
+        assert cleared == []
 
 
 # ═══════════════════════════════════════════════════════════

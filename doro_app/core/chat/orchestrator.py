@@ -140,6 +140,7 @@ class ChatOrchestrator(QtCore.QObject):
         # 這個旗標讓 _on_request_succeeded 知道「這則要完整顯示，不要只取第一行」。
         self._expect_web_answer = False
         self._presence = None
+        self._reply_epoch = 0
         self._last_send_error = ""
 
         controller.request_started.connect(self._on_request_started)
@@ -428,8 +429,10 @@ class ChatOrchestrator(QtCore.QObject):
                 key, depth = "", "basic"
         return build_search_provider(key, search_depth=depth)
 
-    @QtCore.Slot(str)
-    def _on_verify_progress(self, text: str) -> None:
+    @QtCore.Slot(str, str)
+    def _on_verify_progress(self, request_id: str, text: str) -> None:
+        if request_id != self._current_web_request_id:
+            return
         cleaned = (text or "").strip()
         if cleaned:
             self.bubble_text_requested.emit(
@@ -518,10 +521,13 @@ class ChatOrchestrator(QtCore.QObject):
         on_present: Callable[[str], None] | None,
     ) -> str:
         """Walk first when asked, then speak ``cleaned`` (角色動作 only)."""
+        reply_epoch = self._reply_epoch
 
         def speak():
-            # A presence reply may wait for a walk before speaking. Revalidate
-            # at the actual side effect, not only when the action was queued.
+            # Replies may wait for a walk. Clearing history invalidates even
+            # those already accepted, without cancelling unrelated actions.
+            if reply_epoch != self._reply_epoch:
+                return
             if should_present is not None and not should_present():
                 return
             self.bubble_text_requested.emit(
@@ -749,8 +755,27 @@ class ChatOrchestrator(QtCore.QObject):
         return self._controller.settings
 
     def clear_history(self):
-        """Clear the conversation history."""
+        """Clear history and invalidate pending replies, including delayed speech."""
+        self._reply_epoch += 1
+        if self._presence is not None:
+            self._presence.clear_reactions()
+        # Invalidate before cancellation observers can synchronously start new
+        # work. Browser jobs may still finish, but their queued replies are stale.
+        # Website operations have a separate explicit cancellation flow.
+        old_web_request_id = self._current_web_request_id
+        self._current_web_request_id = None
+        self._pending_web_question = ""
+        self._web_reading = False
+        if not self._operating:
+            self._expect_web_answer = False
+            self._last_user_text = ""
+            self._auto_read_used = False
+        if self._web_runtime is not None and old_web_request_id is not None:
+            self._web_runtime.cancel_request(old_web_request_id)
         self._controller.clear_history()
+        if not self.is_web_busy and not self._controller.is_inflight:
+            self.busy_cursor_requested.emit(False)
+            self.bubble_clear_requested.emit()
 
     def simulate_response(self, assistant_text: str) -> str | None:
         """Inject a chat reply JSON as if the server had returned it, for testing Doro.

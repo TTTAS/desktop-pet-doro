@@ -244,10 +244,8 @@ class SpriteController(QtCore.QObject):
             self.repaint_requested.emit()
 
             # Now that the new movie is live, release the previous one. Without
-            # this the GifPlayer accumulates a QMovie for every state shown this
-            # session — a memory leak, and on Windows each keeps its GIF file
-            # open, so editing/deleting that GIF later fails with WinError 32
-            # even after Doro has switched away from the state.
+            # this the GifPlayer retains a QMovie and its encoded/decoded image
+            # buffers for every state shown this session.
             if old_movie is not None:
                 self._gif_player.stop(old_movie)
 
@@ -265,8 +263,7 @@ class SpriteController(QtCore.QObject):
                 self._current_movie.frameChanged.disconnect(self._on_frame_changed)
             except (TypeError, RuntimeError):
                 pass
-            # Release the file handle too, not just the signal — otherwise the
-            # movie lingers in the GifPlayer and keeps its GIF locked.
+            # Release the movie and its buffers too, not just the signal.
             self._gif_player.stop(self._current_movie)
             self._current_movie = None
 

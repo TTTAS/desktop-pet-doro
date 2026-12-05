@@ -26,6 +26,12 @@ def preferences(pet, real_state_service, qtbot):
     sprite.gif_player.clear()
 
 
+def test_buffered_movies_keep_asset_identity_and_preview_off_disk(preferences):
+    dialog, window, _states = preferences
+    assert window.current_gif_key() == str((STATE_DIR / "idle.gif").resolve()).casefold()
+    assert isinstance(dialog._movie.device(), QtCore.QBuffer)
+
+
 def test_cancel_keeps_settings_and_does_not_import_gif(preferences, monkeypatch):
     dialog, window, states = preferences
     before = list(states.visible_state_keys())

@@ -13,7 +13,7 @@ from ...components.gif_player import GifPlayer
 class GifThumbnail(QtWidgets.QFrame):
     """A single GIF thumbnail with delete button overlay."""
 
-    remove_clicked = QtCore.Signal(str)  # filename
+    remove_clicked = QtCore.Signal()
 
     def __init__(
         self,
@@ -64,7 +64,7 @@ class GifThumbnail(QtWidgets.QFrame):
             )
             del_btn.move(self.width() - 24, 4)
             del_btn.raise_()
-            del_btn.clicked.connect(lambda: self.remove_clicked.emit(self.gif_path.name))
+            del_btn.clicked.connect(lambda: self.remove_clicked.emit())
             self._del_btn = del_btn
 
         # Filename label
@@ -73,7 +73,7 @@ class GifThumbnail(QtWidgets.QFrame):
             "font-size: 11px; font-weight: bold; color: #4a2040; border: none;"
         )
         name_label.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
-        name_label.setToolTip(self.gif_path.name)
+        name_label.setToolTip(str(self.gif_path))
         metrics = name_label.fontMetrics()
         elided = metrics.elidedText(self.gif_path.name, QtCore.Qt.TextElideMode.ElideMiddle, 168)
         name_label.setText(elided)
@@ -100,13 +100,14 @@ class GifGalleryDialog(FramelessDialog):
         parent: QtWidgets.QWidget | None = None,
         *,
         allow_empty: bool = False,
+        pending_paths: list[Path] | None = None,
     ):
         super().__init__(f"GIF Gallery - {state_label}", parent)
         self.state_key = state_key
         self._allow_empty = allow_empty
         self._gif_paths = list(gif_paths)
         self._gif_player = GifPlayer()
-        self._added: list[Path] = []  # GIFs to add
+        self._added: list[Path] = list(pending_paths or [])  # GIFs to add on confirmation
         self._removed: list[str] = []  # filenames to remove
         self._thumbnails: list[GifThumbnail] = []
 
@@ -190,30 +191,34 @@ class GifGalleryDialog(FramelessDialog):
                 item.widget().deleteLater()
 
         # Build the effective list: original minus removed, plus added
-        effective: list[tuple[Path, bool]] = []  # (path, is_new)
+        effective: list[tuple[Path, int | None]] = []  # (path, pending index or existing)
 
         for p in self._gif_paths:
             if p.name not in self._removed:
-                effective.append((p, False))
+                effective.append((p, None))
 
-        for p in self._added:
-            effective.append((p, True))
+        for pending_index, p in enumerate(self._added):
+            effective.append((p, pending_index))
 
         # Calculate columns based on dialog width
         cols = max(1, (self.width() - 52) // 190)
 
-        for i, (path, is_new) in enumerate(effective):
+        for i, (path, pending_index) in enumerate(effective):
             # All existing GIFs are removable; new ones are also removable
             thumb = GifThumbnail(
                 path, self._gif_player, removable=True, parent=self._grid_container
             )
-            if is_new:
+            if pending_index is not None:
                 # Highlight new additions with a green border
                 thumb.setStyleSheet(
                     "#gifThumb { background: #ffffff; border: 2px solid #2e7d32; border-radius: 6px; }"
                     "#gifThumb:hover { border-color: #4caf50; }"
                 )
-            thumb.remove_clicked.connect(self._on_remove_gif)
+            thumb.remove_clicked.connect(
+                lambda thumb=thumb, pending_index=pending_index: self._on_remove_gif(
+                    thumb, pending_index=pending_index
+                )
+            )
             self._grid_layout.addWidget(thumb, i // cols, i % cols)
             self._thumbnails.append(thumb)
 
@@ -237,16 +242,19 @@ class GifGalleryDialog(FramelessDialog):
 
         self._refresh_grid()
 
-    def _on_remove_gif(self, filename: str):
+    def _on_remove_gif(self, thumbnail: GifThumbnail, *, pending_index: int | None = None):
         """Handle remove click on a thumbnail."""
-        # Check if it's a newly added GIF
-        for i, p in enumerate(self._added):
-            if p.name == filename:
-                self._added.pop(i)
-                self._refresh_grid()
-                return
+        # Reflow/removal invalidates old widgets and their captured pending indices.
+        if thumbnail not in self._thumbnails:
+            return
+        if pending_index is not None:
+            # Each selection is distinct, even when the very same path is selected twice.
+            self._added.pop(pending_index)
+            self._refresh_grid()
+            return
 
         # It's an existing GIF - mark for removal
+        filename = thumbnail.gif_path.name
         # Check how many will remain
         remaining_original = sum(
             1 for p in self._gif_paths if p.name not in self._removed and p.name != filename
@@ -268,7 +276,7 @@ class GifGalleryDialog(FramelessDialog):
             self._refresh_grid()
 
     def cleanup(self) -> None:
-        """Release GIF file handles (call before deleting GIF files)."""
+        """Release preview movies and buffers before applying gallery edits."""
         self._gif_player.clear()
 
     def done(self, result: int) -> None:

@@ -296,7 +296,7 @@ def test_nested_drag_gallery_releases_previews_and_refreshes_after_editor(
     assert manager._gif_player.count() > 0
 
     def gallery_exec(gallery):
-        gallery._on_remove_gif(first.name)
+        next(t for t in gallery._thumbnails if t.gif_path == first)._del_btn.click()
         gallery.accept()
         return gallery.result()
 
@@ -329,7 +329,7 @@ def test_drag_gallery_can_clear_last_gif(qtbot, drag_service, monkeypatch, neste
     path = service.list_drag_gif_paths()[0]
 
     def gallery_exec(gallery):
-        gallery._on_remove_gif(path.name)
+        next(t for t in gallery._thumbnails if t.gif_path == path)._del_btn.click()
         assert gallery.removed_filenames == [path.name]
         gallery.accept()
         return gallery.result()
@@ -366,7 +366,7 @@ def test_drag_gallery_cancel_preserves_files_and_releases_handles(qtbot, drag_se
     paths = service.list_drag_gif_paths()
 
     def gallery_exec(gallery):
-        gallery._on_remove_gif(paths[0].name)
+        next(t for t in gallery._thumbnails if t.gif_path == paths[0])._del_btn.click()
         gallery.reject()
         assert gallery._gif_player.count() == 0
         return gallery.result()
@@ -396,7 +396,7 @@ def test_drag_gallery_reports_failed_delete(qtbot, drag_service, monkeypatch, ra
     monkeypatch.setattr(QtWidgets.QMessageBox, "warning", warning)
 
     def gallery_exec(gallery):
-        gallery._on_remove_gif(path.name)
+        next(t for t in gallery._thumbnails if t.gif_path == path)._del_btn.click()
         gallery.accept()
         return gallery.result()
 
@@ -423,7 +423,7 @@ def test_state_gallery_still_requires_one_gif(qtbot, monkeypatch):
     qtbot.addWidget(gallery)
     warning = Mock()
     monkeypatch.setattr(QtWidgets.QMessageBox, "warning", warning)
-    gallery._on_remove_gif(source.name)
+    next(t for t in gallery._thumbnails if t.gif_path == source)._del_btn.click()
     assert gallery.removed_filenames == []
     warning.assert_called_once()
     gallery.reject()

@@ -13,6 +13,93 @@ from doro_app.utils.config_defaults import (
 )
 
 
+@pytest.mark.parametrize("late_event", ["result", "error", "finished"])
+def test_clear_history_invalidates_queued_reply_and_allows_new_request(
+    controller_with_qsettings, qapp, monkeypatch, late_event
+):
+    from doro_app.core.chat.chat_reply import chat_reply_model
+
+    controller = controller_with_qsettings
+    workers = []
+    controller._pool = Mock(start=workers.append)
+    monkeypatch.setattr(controller, "_build_request", lambda *a, **kw: lambda: (None, None))
+    controller._history = [{"role": "user", "content": "舊對話"}]
+    succeeded, failed, cancelled = [], [], []
+    controller.request_succeeded.connect(lambda *args: succeeded.append(args))
+    controller.request_failed.connect(lambda *args: failed.append(args))
+    controller.request_cancelled.connect(cancelled.append)
+    assert controller.start_request("舊問題")[0]
+    old = workers[-1]
+    reply = chat_reply_model(["idle"]).model_validate({"state": "idle", "line": "舊答案"})
+    # Signals already queued before Clear must be invalidated too.
+    if late_event == "result":
+        old.signals.result.emit(old.request_id, (reply, None))
+    elif late_event == "error":
+        old.signals.error.emit(old.request_id, "old error")
+    else:
+        old.signals.finished.emit(old.request_id)
+    controller.clear_history()
+    assert not controller.is_inflight
+    assert not controller.has_history
+    assert cancelled == [old.request_id]
+    assert controller.start_request("新問題")[0]
+    current = workers[-1]
+    old.signals.finished.emit(old.request_id)
+    qapp.processEvents()
+    assert succeeded == [] and failed == []
+    assert controller._cancelled_requests == set()
+    assert controller.is_inflight
+    assert controller._current_request_id == current.request_id
+    assert controller._last_user_message == "新問題"
+    current.signals.result.emit(current.request_id, (reply, None))
+    current.signals.finished.emit(current.request_id)
+    qapp.processEvents()
+    assert len(succeeded) == 1
+    assert controller._history[0] == {"role": "user", "content": "新問題"}
+    assert len(controller._history) == 2
+    assert not controller.is_inflight
+
+
+def test_clear_without_new_request_does_not_restore_old_history(controller_with_qsettings, qapp):
+    from doro_app.core.chat.chat_reply import chat_reply_model
+
+    controller = controller_with_qsettings
+    controller._inflight = True
+    controller._current_request_id = "old"
+    controller._last_user_message = "old question"
+    received = []
+    controller.request_succeeded.connect(lambda *args: received.append(args))
+    controller.clear_history()
+    reply = chat_reply_model(["idle"]).model_validate({"state": "idle", "line": "late"})
+    controller._handle_worker_result("old", (reply, None))
+    controller._handle_worker_finished("old")
+    assert received == []
+    assert not controller.has_history
+    assert controller._cancelled_requests == set()
+
+
+def test_clear_finishes_before_cancellation_observers_run(controller_with_qsettings, qapp):
+    controller = controller_with_qsettings
+    controller._inflight = True
+    controller._current_request_id = "old"
+    controller._history = [{"role": "user", "content": "old"}]
+    observations = []
+    controller.request_cancelled.connect(lambda _: observations.append(controller.has_history))
+    controller.clear_history()
+    assert observations == [False]
+
+
+def test_cancelled_worker_finish_releases_tracking(controller_with_qsettings, qapp):
+    controller = controller_with_qsettings
+    for index in range(20):
+        request_id = str(index)
+        controller._current_request_id = request_id
+        controller._inflight = True
+        controller.cancel_inflight()
+        controller._handle_worker_finished(request_id)
+    assert controller._cancelled_requests == set()
+
+
 @pytest.fixture
 def tmp_prompt_file(tmp_path):
     """Create a temporary prompt file."""

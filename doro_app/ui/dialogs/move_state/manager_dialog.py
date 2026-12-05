@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from ....core.state import State, StateService
+from ....core.state.models import normalize_state_key
 from ....utils import paths
 from ...components.frameless_dialog import FramelessDialog
 from ...components.gif_player import GifPlayer
@@ -533,15 +534,27 @@ class MoveStateManagerDialog(FramelessDialog):
                     success = self.service.remove_move_state(key)
                 else:
                     success = self.service.remove_transition(key)
-            except Exception:
-                success = True
-
-            if success:
-                self._populate()
-            else:
+            except Exception as exc:
                 QtWidgets.QMessageBox.warning(
-                    self, "Remove action", f"Failed to remove {action_type_text}."
+                    self, "Remove action", f"Failed to remove {action_type_text}: {exc}"
                 )
+            else:
+                if not success:
+                    QtWidgets.QMessageBox.warning(
+                        self, "Remove action", f"Failed to remove {action_type_text}."
+                    )
+                elif (
+                    action_type == "transition"
+                    and normalize_state_key(key) in self.service.pending_transition_gif_deletions
+                ):
+                    QtWidgets.QMessageBox.information(
+                        self,
+                        "Remove action",
+                        f"已刪除轉場「{key}」，但素材或清理紀錄尚未清理完成（可能被占用或沒有權限）。"
+                        "關閉此視窗、結束 Doro 或下次啟動時會重試；清理完成前無法重建同名轉場。",
+                    )
+            finally:
+                self._populate()
 
     def _on_manage_movement_gifs(self, key: str):
         from ..state.gif_gallery_dialog import GifGalleryDialog, apply_gallery_changes
@@ -630,7 +643,13 @@ class MoveStateManagerDialog(FramelessDialog):
 
     def closeEvent(self, event: QtGui.QCloseEvent):
         self._gif_player.clear()
+        self.service.retry_pending_gif_deletions()
         super().closeEvent(event)
+
+    def done(self, result: int) -> None:
+        self._gif_player.clear()
+        self.service.retry_pending_gif_deletions()
+        super().done(result)
 
 
 def show_move_state_manager(
@@ -641,4 +660,8 @@ def show_move_state_manager(
 ):
     """Show movement state manager dialog."""
     dialog = MoveStateManagerDialog(service, parent, action_service=action_service)
-    dialog.exec()
+    try:
+        dialog.exec()
+    finally:
+        dialog._gif_player.clear()
+        service.retry_pending_gif_deletions()

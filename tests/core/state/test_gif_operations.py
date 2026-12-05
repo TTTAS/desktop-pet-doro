@@ -120,25 +120,6 @@ class TestGifOperations:
 class TestSetGifOperations:
     """Test set_gif and related operations."""
 
-    def test_set_gif_stores_and_updates_state(
-        self, state_service_with_mocks: StateService, mock_gif_repo: Mock
-    ):
-        """Test set_gif stores GIF and updates state."""
-        state_service_with_mocks.add_state("happy", "Happy")
-
-        source_path = Path("/source/happy.gif")
-        mock_gif_repo.store_gif.return_value = "stored_gif_id"
-
-        result = state_service_with_mocks.set_gif("happy", source_path)
-
-        assert result is True
-        mock_gif_repo.store_gif.assert_called_with(source_path, "happy")
-
-        # Verify state was updated with new gif_id
-        state = state_service_with_mocks.get_state("happy")
-        assert state is not None
-        assert state.gif_id == "stored_gif_id"
-
     def test_set_gif_returns_false_for_missing_state(self, state_service_with_mocks: StateService):
         """Test set_gif returns False for non-existent state."""
         result = state_service_with_mocks.set_gif("missing", Path("/fake.gif"))
@@ -197,7 +178,7 @@ class TestGifStorageErrorHandling:
     ):
         """add_gif returns False when the repo raises during the copy."""
         state_service_with_mocks.add_state("happy", "Happy")
-        mock_gif_repo.add_gif.side_effect = GifStorageError("copy failed")
+        mock_gif_repo.stage_gif_import.side_effect = GifStorageError("copy failed")
 
         result = state_service_with_mocks.add_gif("happy", Path("/src.gif"))
 

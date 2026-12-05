@@ -29,6 +29,8 @@ Responsibilities:
 from __future__ import annotations
 
 import random
+import tempfile
+from contextlib import ExitStack
 from pathlib import Path
 
 from ...utils.logger import get_logger
@@ -190,12 +192,7 @@ class ActionService:
         """Persist the pet-click gesture asset without changing display state."""
         if self._gif_repo.list_gifs(self._pool_key(PET_CLICK_ACTION_KEY)):
             return self._replace_action_pool(PET_CLICK_ACTION_KEY, source_path)
-        if not source_path.is_file():
-            return False
-        gif_id = self._state_service.store_gif(source_path, "pet_click_action")
-        if not gif_id:
-            return False
-        return self._actions.update_gif_id(PET_CLICK_ACTION_KEY, gif_id)
+        return self._bind_single_action_gif(PET_CLICK_ACTION_KEY, source_path)
 
     def unbind_pet_click_gif(self) -> bool:
         """Remove the optional gesture binding; keep the current sprite on click."""
@@ -215,19 +212,22 @@ class ActionService:
         """
         if self._gif_repo.list_gifs(self._pool_key(CLICK_ACTION_KEY)):
             return self._replace_action_pool(CLICK_ACTION_KEY, source_path)
+        return self._bind_single_action_gif(CLICK_ACTION_KEY, source_path)
+
+    def _bind_single_action_gif(self, action_key: str, source_path: Path) -> bool:
+        """Keep the previous single file until binding and display settings agree."""
         if not source_path.is_file():
-            logger.warning(f"bind_click_gif: source not found: {source_path}")
             return False
-
-        gif_id = self._state_service.store_gif(source_path, CLICK_ACTION_STATE_KEY)
-        if not gif_id:
+        try:
+            with self._gif_repo.stage_gif_replacement(
+                source_path, self._pool_key(action_key)
+            ) as pending:
+                if not self._sync_action_binding(action_key, pending.resource_id):
+                    return False
+                pending.commit()
+        except (GifNotFoundError, GifStorageError) as exc:
+            logger.error("Failed to bind action GIF for %s: %s", action_key, exc)
             return False
-
-        if not self._actions.update_gif_id(CLICK_ACTION_KEY, gif_id):
-            return False
-
-        # Sync the display state's gif_id so set_state picks it up.
-        self._state_service.update_state(CLICK_ACTION_STATE_KEY, gif_id=gif_id)
         return True
 
     def unbind_click_gif(self) -> bool:
@@ -267,20 +267,49 @@ class ActionService:
     def _sync_action_pool(self, action_key: str) -> bool:
         pool = self._gif_repo.list_gifs(self._pool_key(action_key))
         gif_id = pool[0].relative_to(self._gif_repo.storage_dir).as_posix() if pool else None
+        return self._sync_action_binding(action_key, gif_id)
+
+    def _sync_action_binding(self, action_key: str, gif_id: str | None) -> bool:
+        """Persist a binding and compensate it if either shared display state fails."""
         previous = self._actions.get(action_key)
         old_id = previous.gif_id if previous else None
         if not self._actions.update_gif_id(action_key, gif_id):
             return False
-        if action_key == CLICK_ACTION_KEY:
+        if action_key != CLICK_ACTION_KEY:
+            return True
+        snapshots = [
+            state
+            for key in (CLICK_ACTION_STATE_KEY, CLICK_FAILED_STATE_KEY)
+            if (state := self._state_service.get_state(key)) is not None
+        ]
+        committed = False
+        try:
             effective = gif_id or self._select_fallback_gif_id()
             if not self._state_service.update_state(CLICK_ACTION_STATE_KEY, gif_id=effective):
                 return False
-            failure = self._state_service.get_state(CLICK_FAILED_STATE_KEY)
-            # Bootstrap may have shared the old click binding with the failure
-            # pose. Keep that reference valid without replacing custom artwork.
-            if old_id and failure and failure.gif_id == old_id:
-                return self._state_service.update_state(CLICK_FAILED_STATE_KEY, gif_id=effective)
-        return True
+            failure = next((s for s in snapshots if s.key == CLICK_FAILED_STATE_KEY), None)
+            # Keep shared failure artwork valid without replacing custom artwork.
+            if (
+                old_id
+                and failure
+                and failure.gif_id == old_id
+                and not self._state_service.update_state(CLICK_FAILED_STATE_KEY, gif_id=effective)
+            ):
+                return False
+            committed = True
+            return True
+        finally:
+            if not committed:
+                for state in snapshots:
+                    current = self._state_service.get_state(state.key)
+                    if (
+                        current
+                        and current.gif_id != state.gif_id
+                        and not self._state_service.update_state(state.key, gif_id=state.gif_id)
+                    ):
+                        logger.error("Failed to restore action display state %s", state.key)
+                if not self._actions.update_gif_id(action_key, old_id):
+                    logger.error("Failed to restore action binding %s to %s", action_key, old_id)
 
     def add_action_gif(self, action_key: str, source_path: Path) -> bool:
         """Append artwork, preserving the former single-file binding on first use."""
@@ -289,33 +318,80 @@ class ActionService:
             return False
         existing = self.list_action_gif_paths(action_key)
         try:
-            if not self._gif_repo.list_gifs(key) and existing:
-                primary = self._gif_repo.get_state_storage_path(key)
-                # Canonical single files migrate automatically in add_gif. Older
-                # bindings elsewhere are copied so shared state artwork survives.
-                if existing[0].resolve() != primary.resolve():
-                    self._gif_repo.add_gif(existing[0], key)
-            self._gif_repo.add_gif(source_path, key)
+            with ExitStack() as imports:
+                pending = []
+                if not self._gif_repo.list_gifs(key) and existing:
+                    primary = self._gif_repo.get_state_storage_path(key)
+                    # Copy shared artwork without changing its original file.
+                    if existing[0].resolve() != primary.resolve():
+                        pending.append(
+                            imports.enter_context(self._gif_repo.stage_gif_import(existing[0], key))
+                        )
+                pending.append(
+                    imports.enter_context(self._gif_repo.stage_gif_import(source_path, key))
+                )
+                if not self._sync_action_pool(action_key):
+                    return False
+                for item in pending:
+                    item.commit()
         except (GifNotFoundError, GifStorageError) as exc:
             logger.error(f"Failed to add action GIF: {exc}")
             return False
-        return self._sync_action_pool(action_key)
+        return True
 
     def remove_action_gif(self, action_key: str, filename: str) -> bool:
         """Remove a pool item or detach a legacy binding; never delete shared artwork."""
         key = self._pool_key(action_key)
-        if self._gif_repo.list_gifs(key):
-            if not self._gif_repo.remove_gif(key, filename):
+        pool = self._gif_repo.list_gifs(key)
+        existing = pool or self.list_action_gif_paths(action_key)
+        target = next((path for path in existing if path.name == filename), None)
+        if target is None:
+            return False
+        if not pool and target.resolve() != self._gif_repo.get_state_storage_path(key).resolve():
+            return self._sync_action_pool(action_key)  # Shared artwork: detach only.
+        try:
+            target.resolve().relative_to(self._gif_repo.storage_dir.resolve())
+        except ValueError:
+            return False
+
+        staged = None
+        moved = False
+        committed = False
+        try:
+            # Hide from playback while retaining the original bytes until all
+            # bindings have saved. Close the temporary handle for Windows.
+            with tempfile.NamedTemporaryFile(
+                dir=target.parent, prefix=f".{target.name}.", suffix=".pending-delete", delete=False
+            ) as temp:
+                staged = Path(temp.name)
+            target.replace(staged)
+            moved = True
+            if not self._sync_action_pool(action_key):
                 return False
-        else:
-            existing = self.list_action_gif_paths(action_key)
-            if not existing or existing[0].name != filename:
-                return False
-            if existing[0].resolve() == self._gif_repo.get_state_storage_path(key).resolve():
-                entry = self._actions.get(action_key)
-                if not self._gif_repo.delete(entry.gif_id):
-                    return False
-        return self._sync_action_pool(action_key)
+            committed = True
+            return True
+        except OSError as exc:
+            logger.error("Failed to stage action GIF removal %s: %s", target, exc)
+            return False
+        finally:
+            if staged is not None:
+                if moved and not committed:
+                    try:
+                        staged.replace(target)
+                    except OSError as exc:
+                        raise GifStorageError(
+                            f"Failed to restore {target}; original remains at {staged}: {exc}"
+                        ) from exc
+                else:
+                    try:
+                        staged.unlink(missing_ok=True)
+                    except OSError as exc:
+                        logger.warning("Failed to clean staged action GIF %s: %s", staged, exc)
+            if committed and pool:
+                try:
+                    target.parent.rmdir()
+                except OSError:
+                    pass  # Other artwork or a retained staging file remains.
 
     # ─── Drag pool ─────────────────────────────────────────────────
 

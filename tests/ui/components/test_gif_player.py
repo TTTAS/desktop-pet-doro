@@ -1,135 +1,102 @@
-"""Tests for GifPlayer."""
+"""Exercise real Qt playback without holding editable source files open."""
 
+import gc
+import os
 from pathlib import Path
-from unittest.mock import Mock, patch
 
-from doro_app.ui.components.gif_player import GifPlayer
+import pytest
+from PIL import Image
+from PySide6 import QtCore, QtGui
+
+from doro_app.ui.components.gif_player import GifPlayer, movie_source_path
 
 
-class TestGifPlayer:
-    """Tests for GifPlayer resource management."""
+@pytest.fixture
+def gif(tmp_path):
+    path = tmp_path / "動畫.gif"
+    frames = [Image.new("RGB", (8, 8), color) for color in ("red", "blue")]
+    frames[0].save(path, save_all=True, append_images=frames[1:], duration=100, loop=0)
+    return path
 
-    def test_init(self):
-        """Test GifPlayer initialization."""
-        player = GifPlayer()
-        assert player.count() == 0
 
-    @patch("doro_app.ui.components.gif_player.QtGui.QMovie")
-    def test_load_valid_gif(self, mock_qmovie_class):
-        """Test loading a valid GIF."""
-        # Setup mock
-        mock_movie = Mock()
-        mock_movie.isValid.return_value = True
-        mock_qmovie_class.return_value = mock_movie
+def assert_source_closed(path):
+    # POSIX permits unlinking open files; Windows enforces this at the file API.
+    descriptors = Path("/proc/self/fd")
+    if descriptors.exists():
+        for fd in descriptors.iterdir():
+            try:
+                target = os.readlink(fd)
+            except OSError:
+                continue
+            assert target != str(path.resolve())
 
-        player = GifPlayer()
-        result = player.load(Path("/fake/path.gif"))
 
-        assert result is mock_movie
+@pytest.mark.parametrize(
+    "cache", [QtGui.QMovie.CacheMode.CacheNone, QtGui.QMovie.CacheMode.CacheAll]
+)
+def test_playback_survives_replacement_and_deletion(qapp, gif, cache):
+    with GifPlayer() as player:
+        movie = player.load(gif, cache_mode=cache)
+        assert movie is not None
+        assert movie_source_path(movie) == str(gif)
         assert player.count() == 1
-        mock_movie.start.assert_called_once()
+        assert_source_closed(gif)
+        moved = gif.with_name("renamed.gif")
+        gif.replace(moved)
+        Image.new("RGB", (8, 8), "green").save(gif)
+        moved.unlink()
+        gif.unlink()
+        assert movie_source_path(movie) == str(gif)
+        gc.collect()
+        # CacheNone forces further reads/seeks after the original has gone.
+        assert movie.jumpToFrame(1)
+        assert movie.currentImage().pixelColor(0, 0) == QtGui.QColor("blue")
+        assert movie.jumpToFrame(0)
+        assert movie.currentImage().pixelColor(0, 0) == QtGui.QColor("red")
 
-    @patch("doro_app.ui.components.gif_player.QtGui.QMovie")
-    def test_load_invalid_gif(self, mock_qmovie_class):
-        """Test loading an invalid GIF."""
-        # Setup mock
-        mock_movie = Mock()
-        mock_movie.isValid.return_value = False
-        mock_qmovie_class.return_value = mock_movie
 
-        player = GifPlayer()
-        result = player.load(Path("/fake/invalid.gif"))
+def test_size_and_string_path(qapp, gif):
+    with GifPlayer() as player:
+        movie = player.load(str(gif), size=QtCore.QSize(4, 4))
+        assert movie is not None
+        assert movie.currentPixmap().size() == QtCore.QSize(4, 4)
 
-        assert result is None
+
+@pytest.mark.parametrize("kind", ["missing", "invalid", "unreadable"])
+def test_failed_load_leaves_player_empty(qapp, gif, monkeypatch, kind):
+    if kind == "missing":
+        gif.unlink()
+    elif kind == "invalid":
+        gif.write_bytes(b"not an image")
+    else:
+
+        def fail(_path):
+            raise PermissionError("file in use")
+
+        monkeypatch.setattr(Path, "read_bytes", fail)
+    with GifPlayer() as player:
+        assert player.load(gif) is None
         assert player.count() == 0
-        mock_movie.start.assert_not_called()
 
-    @patch("doro_app.ui.components.gif_player.QtGui.QMovie")
-    def test_load_with_size(self, mock_qmovie_class):
-        """Test loading GIF with custom size."""
-        from PySide6.QtCore import QSize
 
-        mock_movie = Mock()
-        mock_movie.isValid.return_value = True
-        mock_qmovie_class.return_value = mock_movie
-
-        player = GifPlayer()
-        size = QSize(100, 100)
-        player.load(Path("/fake/path.gif"), size=size)
-
-        mock_movie.setScaledSize.assert_called_once_with(size)
-
-    @patch("doro_app.ui.components.gif_player.QtGui.QMovie")
-    def test_clear(self, mock_qmovie_class):
-        """Test clearing all movies."""
-        mock_movie1 = Mock()
-        mock_movie1.isValid.return_value = True
-        mock_movie2 = Mock()
-        mock_movie2.isValid.return_value = True
-
-        mock_qmovie_class.side_effect = [mock_movie1, mock_movie2]
-
-        player = GifPlayer()
-        player.load(Path("/fake/1.gif"))
-        player.load(Path("/fake/2.gif"))
-
-        assert player.count() == 2
-
-        player.clear()
-
-        assert player.count() == 0
-        mock_movie1.stop.assert_called_once()
-        mock_movie1.deleteLater.assert_called_once()
-        mock_movie2.stop.assert_called_once()
-        mock_movie2.deleteLater.assert_called_once()
-
-    @patch("doro_app.ui.components.gif_player.QtGui.QMovie")
-    def test_stop_specific_movie(self, mock_qmovie_class):
-        """Test stopping a specific movie."""
-        mock_movie1 = Mock()
-        mock_movie1.isValid.return_value = True
-        mock_movie2 = Mock()
-        mock_movie2.isValid.return_value = True
-
-        mock_qmovie_class.side_effect = [mock_movie1, mock_movie2]
-
-        player = GifPlayer()
-        movie1 = player.load(Path("/fake/1.gif"))
-        player.load(Path("/fake/2.gif"))
-
-        assert player.count() == 2
-
-        result = player.stop(movie1)
-
-        assert result is True
+def test_stop_releases_only_selected_movie_and_buffer_immediately(qapp, gif):
+    with GifPlayer() as player:
+        first, second = player.load(gif), player.load(gif)
+        buffer = first.device()
+        assert isinstance(buffer, QtCore.QBuffer)
+        assert player.stop(first)
+        assert not player.stop(first)
         assert player.count() == 1
-        mock_movie1.stop.assert_called_once()
-        mock_movie1.deleteLater.assert_called_once()
+        assert not buffer.isOpen()
+        assert buffer.size() == 0
+        assert second.jumpToFrame(1)
 
-    @patch("doro_app.ui.components.gif_player.QtGui.QMovie")
-    def test_context_manager(self, mock_qmovie_class):
-        """Test context manager auto-cleanup."""
-        mock_movie = Mock()
-        mock_movie.isValid.return_value = True
-        mock_qmovie_class.return_value = mock_movie
 
-        with GifPlayer() as player:
-            player.load(Path("/fake/path.gif"))
-            assert player.count() == 1
-
-        # After exiting context, should be cleaned up
-        mock_movie.stop.assert_called_once()
-        mock_movie.deleteLater.assert_called_once()
-
-    @patch("doro_app.ui.components.gif_player.QtGui.QMovie")
-    def test_load_with_string_path(self, mock_qmovie_class):
-        """Test loading GIF with string path."""
-        mock_movie = Mock()
-        mock_movie.isValid.return_value = True
-        mock_qmovie_class.return_value = mock_movie
-
-        player = GifPlayer()
-        result = player.load("/fake/path.gif")
-
-        assert result is mock_movie
-        mock_qmovie_class.assert_called_once_with("/fake/path.gif")
+def test_context_manager_releases_all_buffers(qapp, gif):
+    with GifPlayer() as player:
+        movies = [player.load(gif), player.load(gif)]
+        buffers = [movie.device() for movie in movies]
+        assert all(isinstance(buffer, QtCore.QBuffer) for buffer in buffers)
+    assert player.count() == 0
+    assert all(not buffer.isOpen() and buffer.size() == 0 for buffer in buffers)
+    player.clear()
