@@ -64,7 +64,7 @@ def test_reopen_and_cancel_gallery_preserves_previous_draft(draft, monkeypatch):
 
     def cancel(gallery):
         assert gallery.added_paths == sources[:2]
-        gallery._on_remove_gif(sources[0].name)
+        next(t for t in gallery._thumbnails if t.gif_path == sources[0])._del_btn.click()
         gallery.reject()
         return gallery.result()
 
@@ -79,7 +79,7 @@ def test_remove_all_draft_images_and_save_without_art(draft, monkeypatch):
     choose(dialog, sources[:1], monkeypatch)
 
     def remove(gallery):
-        gallery._on_remove_gif(sources[0].name)
+        next(t for t in gallery._thumbnails if t.gif_path == sources[0])._del_btn.click()
         gallery.accept()
         return gallery.result()
 

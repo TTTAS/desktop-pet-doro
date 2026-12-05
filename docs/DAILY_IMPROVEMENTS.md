@@ -672,3 +672,29 @@ python scripts/repo_map.py --check
 - 參考：[Qt QAbstractItemModel](https://doc.qt.io/qt-6/qabstractitemmodel.html) 以唯一索引識別項目，顯示角色與身份分開。這裡可採同一原則修正現有 widget 圖庫，不必為此整套改用 model/view。
 - 本輪成果：僅將診斷與接續步驟保存到本文件，透過 GitHub API 提交並讀回確認；沒有修改應用程式碼，也沒有新增或執行測試。前輪的 **808 passed** 仍只對應 `2c33e5b` 的既有程式驗證，不是本輪的結果。
 - 接續：恢復可執行的 Cloud 環境後，先 fetch GitHub 分支（本輪文件提交只在遠端），保留本機使用者修改；完成上述回歸案例、修正、相關 UI／state／action 測試及必要地圖更新後再推送。Windows 實機與 WebRuntime 生命週期候選維持待辦。
+
+## 2026-12-05（第二十七輪）：修正圖庫同名項目刪除
+
+- 環境已恢復，起始工作樹乾淨；先由 `2c33e5b` fast-forward 至遠端文件提交 `b09f1c2`。沿用 `codex/doro-atomic-settings-20261125` 與 PR #73，不合併 master。
+- 候選選擇：優先完成前輪已定位的同名縮圖問題，因為點錯刪除對象會改變最後保存的素材；Windows 實機與 WebRuntime 生命週期仍保留後續。
+- 重現：新增 6 個 Qt 按鈕點擊案例，修正前 **5 failed、1 passed**。不同資料夾的 `walk.gif`、既有素材與待新增同名檔、相同路徑重複選取，以及重排前的舊事件，都可造成錯誤選擇移除。
+- 修正：縮圖發出移除意圖，由目前縮圖身份與待新增清單位置決定對象。待新增項目每次選取各自獨立；已有素材仍以 repository 所需檔名提交。重排或刪除後，舊縮圖的事件直接忽略。檔名標籤保留簡短顯示，tooltip 顯示來源路徑方便辨識。
+- 相容：不更動圖庫提交時機、原檔內容或素材 repository 契約；沿用 allow_empty 與既有素材最後一張的刪除檢查。三份既有圖庫測試改成點擊真正縮圖按鈕，涵蓋取消、草稿重開、最後一張限制及刪除失敗提示。
+- 參考：[Qt QAbstractItemModel](https://doc.qt.io/qt-6/qabstractitemmodel.html) 將項目唯一索引與顯示資料分開。本輪沿用這項原則，以現有 widget 身份和選取位置定位，不引入整套 model/view。
+- 驗證：圖庫、動作、拖曳與新增轉場草稿測試 **88 passed**；相關 UI、state、action、movement、清理恢復整合及 smoke **814 passed**。Black、Ruff、repo 地圖及 diff 檢查通過。這是 Linux／Qt offscreen 結果，不代表完整專案或 Windows 實機驗證。
+
+### 第二十七輪驗證重跑
+
+```sh
+cd /workspace/desktop-pet-doro
+PYTHONPATH=. QT_QPA_PLATFORM=offscreen /workspace/.doro-test-venv/bin/python /workspace/.doro-cloud/run_tests.py tests/ui tests/core/state tests/core/action tests/core/movement tests/integration/test_state_lifecycle.py tests/integration/test_transition_cleanup.py tests/integration/test_cleanup_recovery.py tests/test_smoke.py -o addopts= -q
+/workspace/.doro-test-venv/bin/python -m black --check doro_app/ui/dialogs/state/gif_gallery_dialog.py tests/ui/dialogs/state/test_gallery_identity.py tests/ui/components/test_drag_animation.py tests/ui/dialogs/test_action_galleries.py tests/ui/dialogs/move_state/test_transition_draft.py
+/workspace/.doro-test-venv/bin/python -m ruff check doro_app/ui/dialogs/state/gif_gallery_dialog.py tests/ui/dialogs/state/test_gallery_identity.py tests/ui/components/test_drag_animation.py tests/ui/dialogs/test_action_galleries.py tests/ui/dialogs/move_state/test_transition_draft.py
+python scripts/repo_map.py --check
+```
+
+### 接續候選（第二十七輪）
+
+1. 檢查圖庫混合已有素材與待新增選擇時，最後一張限制是否在連續移除及確認階段一致。
+2. Windows 實機驗證播放中素材增刪、同名來源、重啟清理及新轉場取消；AI 去背模型仍待實測。
+3. 接續 WebRuntime 關閉生命週期與一般讀頁／開站取消。

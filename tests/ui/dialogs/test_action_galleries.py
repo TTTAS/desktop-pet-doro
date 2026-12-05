@@ -385,7 +385,7 @@ def test_card_gallery_add_delete_cancel_and_reopen(qtbot, gallery_services, key,
     assert card()._counter.text() == "2/3"
 
     def cancel_gallery(dialog):
-        dialog._on_remove_gif(first.name)
+        next(t for t in dialog._thumbnails if t.gif_path == first)._del_btn.click()
         dialog.reject()
         return dialog.result()
 
@@ -395,7 +395,7 @@ def test_card_gallery_add_delete_cancel_and_reopen(qtbot, gallery_services, key,
     assert len(card()._gif_paths) == 3
 
     def delete_gallery(dialog):
-        dialog._on_remove_gif(first.name)
+        next(t for t in dialog._thumbnails if t.gif_path == first)._del_btn.click()
         dialog.accept()
         return dialog.result()
 
