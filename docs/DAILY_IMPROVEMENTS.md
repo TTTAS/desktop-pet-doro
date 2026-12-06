@@ -721,3 +721,29 @@ python scripts/repo_map.py --check
 - 補充必要案例：原本只有 `key.gif`、舊 gif_id 指向其他路徑、移動素材 fallback、既有多圖池四種起始狀態；分別測試替換成功只移除指定舊圖、複製或設定保存失敗原圖不變、新來源就是原圖本身、部分成功後重試不刪新圖。先處理空清單邊界可以是較小獨立修正，但不可宣稱已解決匯入失敗時的資料保留。
 - 參考：[Qt QSaveFile](https://doc.qt.io/qt-6/qsavefile.html) 先寫暫存資料、成功提交才替換正式檔案；採用的是「成功之前保留舊資料」原則，不代表直接套用 QSaveFile 就能提供整個圖庫的多檔案交易。
 - 本輪僅補充可審查的診斷文件並更新 PR；未修改應用程式、未執行測試，前輪 814 passed 不能驗證上述路徑。環境恢復後先同步本輪遠端文件，接續第二十八輪的回歸案例並加入遷移身份測試；兩項圖庫缺口仍未修復。
+
+## 2026-12-06（第三十輪）：阻止圖庫刪空與空清單確認
+
+- 環境恢復 ready，本機工作樹乾淨；先從 `c3f7f1c` fast-forward 至遠端 `4585e66`，保留前兩輪診斷。沿用 `codex/doro-atomic-settings-20261125` 與 PR #73，保持非 draft、不合併 master。
+- 範圍選擇：先完整修正第二十八輪的空清單缺口，讓每輪有可驗證的獨立成果。匯入失敗保留舊圖牽涉第二十九輪的遷移身份問題，保留為下一個獨立修正，不以變更迴圈順序代替驗證。
+- 重現：新增 14 個 Qt 案例，修正前 **6 failed、8 passed**。涵蓋原圖 A 加入待匯入 B、刪 A 後再刪 B，以及純待新增清單刪最後一張；空清單原先能經由 OK、Enter、accept() 或 done(Accepted) 被確認。
+- 改進：已有素材與待新增項目在移除前統一計算剩餘張數，allow_empty=False 時阻擋刪除最後一張。done(Accepted) 再檢查有效清單，若空白就提示並維持視窗開啟，讓使用者補圖後重新確認；此檢查發生在預覽清理及接受訊號之前。
+- 相容：allow_empty=True 仍可刪空並確認；Cancel、Esc、關閉視窗都可離開空白圖庫。保留前輪同名來源與重複選取身份；取消不改原檔，正常確認或取消仍釋放預覽。新增來源路徑尚未匯入，不把路徑存在於清單當作磁碟保存成功。
+- 參考：[Qt QDialog 的 Return Value 與 accept／done](https://doc.qt.io/qt-6/qdialog.html#return-value-modal-dialogs) 允許在對話框完成入口自訂行為。本輪把驗證放進既有 done，並用實際按鈕／鍵盤／方法測試四條接受路徑，不依賴 closeEvent 代替確認驗證。
+- 驗證：針對圖庫、動作、拖曳與新轉場草稿 **102 passed**；相關 UI、state、action、movement、清理恢復整合與 smoke **828 passed**。Black、Ruff、repo-map 與 git diff --check 通過。以上為 Linux／Qt offscreen，未新增 Windows 實機或 AI 去背模型驗證。
+
+### 第三十輪驗證重跑
+
+```sh
+cd /workspace/desktop-pet-doro
+PYTHONPATH=. QT_QPA_PLATFORM=offscreen /workspace/.doro-test-venv/bin/python /workspace/.doro-cloud/run_tests.py tests/ui tests/core/state tests/core/action tests/core/movement tests/integration/test_state_lifecycle.py tests/integration/test_transition_cleanup.py tests/integration/test_cleanup_recovery.py tests/test_smoke.py -o addopts= -q
+/workspace/.doro-test-venv/bin/python -m black --check doro_app/ui/dialogs/state/gif_gallery_dialog.py tests/ui/dialogs/state/test_gallery_minimum.py
+/workspace/.doro-test-venv/bin/python -m ruff check doro_app/ui/dialogs/state/gif_gallery_dialog.py tests/ui/dialogs/state/test_gallery_minimum.py
+python scripts/repo_map.py --check
+```
+
+### 接續候選（第三十輪）
+
+1. 優先修正圖庫替換失敗時保留舊圖：目前 apply_gallery_changes 仍先刪再加，新圖匯入失敗仍可能讓素材池空白。依第二十九輪矩陣驗證單檔遷移、既有 gif_id／移動 fallback 與多圖池，保存遷移前後的素材身份。
+2. Windows 實機驗證播放中增刪、重啟清理、空白圖庫取消與同名來源。
+3. WebRuntime 關閉生命週期及讀頁／開站取消；AI 去背模型仍待實測。

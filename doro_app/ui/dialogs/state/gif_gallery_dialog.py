@@ -247,26 +247,25 @@ class GifGalleryDialog(FramelessDialog):
         # Reflow/removal invalidates old widgets and their captured pending indices.
         if thumbnail not in self._thumbnails:
             return
-        if pending_index is not None:
-            # Each selection is distinct, even when the very same path is selected twice.
-            self._added.pop(pending_index)
-            self._refresh_grid()
-            return
-
-        # It's an existing GIF - mark for removal
         filename = thumbnail.gif_path.name
-        # Check how many will remain
+        # Apply the same minimum to existing artwork and pending selections.
         remaining_original = sum(
-            1 for p in self._gif_paths if p.name not in self._removed and p.name != filename
+            1
+            for p in self._gif_paths
+            if p.name not in self._removed and (pending_index is not None or p.name != filename)
         )
-        remaining_new = len(self._added)
+        remaining_new = len(self._added) - (1 if pending_index is not None else 0)
         total_remaining = remaining_original + remaining_new
 
         if total_remaining == 0 and not self._allow_empty:
             QtWidgets.QMessageBox.warning(self, "Cannot remove", "At least one GIF must remain.")
             return
 
-        self._removed.append(filename)
+        if pending_index is not None:
+            # Each selection is distinct, even when the very same path is selected twice.
+            self._added.pop(pending_index)
+        else:
+            self._removed.append(filename)
         self._refresh_grid()
 
     def resizeEvent(self, event: QtGui.QResizeEvent):
@@ -280,6 +279,13 @@ class GifGalleryDialog(FramelessDialog):
         self._gif_player.clear()
 
     def done(self, result: int) -> None:
+        # OK, Enter, accept() and direct done(Accepted) all pass this boundary.
+        # Leave the dialog open for repair; cancellation must always remain possible.
+        if result == QtWidgets.QDialog.DialogCode.Accepted and not self._allow_empty:
+            has_gif = bool(self._added) or any(p.name not in self._removed for p in self._gif_paths)
+            if not has_gif:
+                QtWidgets.QMessageBox.warning(self, "Cannot save", "At least one GIF must remain.")
+                return
         self.cleanup()
         super().done(result)
 
