@@ -30,8 +30,21 @@ if not exist ".venv\Scripts\python.exe" goto make_venv
 goto have_venv
 
 :make_venv
-echo [setup] creating virtual environment .venv ...
-python -m venv .venv
+REM Find a real Python 3.10+. Try the "py" launcher first - installed by the
+REM python.org installer even when PATH is not set - then "python".
+REM The Microsoft Store alias stub fails this check, so it is skipped.
+set "PY_CMD="
+py -3 -c "import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)" >nul 2>&1
+if not errorlevel 1 set "PY_CMD=py -3"
+if defined PY_CMD goto py_found
+python -c "import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)" >nul 2>&1
+if not errorlevel 1 set "PY_CMD=python"
+if defined PY_CMD goto py_found
+goto err_nopython
+
+:py_found
+echo [setup] creating virtual environment .venv with %PY_CMD% ...
+%PY_CMD% -m venv .venv
 if errorlevel 1 goto err_venv
 
 :have_venv
@@ -84,8 +97,21 @@ echo [exit] doro closed.
 pause
 goto :eof
 
+:err_nopython
+echo [ERROR] Python 3.10 or newer was not found.
+echo [ERROR] A "Microsoft Store" message above means Windows only has its
+echo [ERROR] store shortcut, not a real Python. To fix:
+echo [ERROR]   1. Download Python 3.12 from https://www.python.org/downloads/
+echo [ERROR]   2. In the installer, tick "Add python.exe to PATH", then Install.
+echo [ERROR]   3. Optional: Settings - Apps - Advanced app settings -
+echo [ERROR]      App execution aliases, turn OFF python.exe and python3.exe.
+echo [ERROR]   4. Close this window and run run_doro.bat again.
+pause
+goto :eof
+
 :err_venv
-echo [ERROR] failed to create venv. Install Python 3.10+ and put it on PATH.
+echo [ERROR] failed to create venv with %PY_CMD%, see messages above.
+if exist ".venv" echo [ERROR] If .venv is half-made, delete the .venv folder and try again.
 pause
 goto :eof
 
