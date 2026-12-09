@@ -25,26 +25,43 @@ set "DORO_OPTIONAL=factory-ai"
 if /I "%~1"=="debug" set "DORO_WEB_DEBUG=1"
 if defined DORO_WEB_DEBUG echo [debug] web-operation debug output is ON
 
-REM 1) create venv if missing
+REM 0) private Python 3.10.11 in .python310 - users do not need Python installed.
+REM    Downloaded once from python.org and installed per-user into this folder:
+REM    no admin, no PATH change, no py launcher, no file associations.
+set "PY_VER=3.10.11"
+set "PY_DIR=%~dp0.python310"
+set "PY_EXE=%~dp0.python310\python.exe"
+set "PY_URL=https://www.python.org/ftp/python/3.10.11/python-3.10.11-amd64.exe"
+set "PY_SETUP=%TEMP%\doro-python-3.10.11-amd64.exe"
+if exist "%PY_EXE%" goto have_python
+
+echo [setup] downloading Python %PY_VER% - about 28 MB, only the first time ...
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$ProgressPreference='SilentlyContinue'; [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; Invoke-WebRequest -UseBasicParsing -Uri $env:PY_URL -OutFile $env:PY_SETUP"
+if errorlevel 1 goto err_pydl
+if not exist "%PY_SETUP%" goto err_pydl
+
+echo [setup] checking the download is signed by the Python Software Foundation ...
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$s=Get-AuthenticodeSignature -LiteralPath $env:PY_SETUP; if ($s.Status -eq 'Valid' -and $s.SignerCertificate.Subject -like '*Python Software Foundation*') {exit 0} else {exit 1}"
+if errorlevel 1 goto err_pysig
+
+echo [setup] installing Python %PY_VER% into .python310 ...
+"%PY_SETUP%" /quiet InstallAllUsers=0 TargetDir="%PY_DIR%" Include_launcher=0 InstallLauncherAllUsers=0 PrependPath=0 Shortcuts=0 AssociateFiles=0 Include_doc=0 Include_test=0 Include_tcltk=0
+del /q "%PY_SETUP%" >nul 2>&1
+if not exist "%PY_EXE%" goto err_pyinst
+
+:have_python
+REM 1) create .venv from the private Python. An old .venv built from another
+REM    Python, or a broken one, fails the version check and is rebuilt.
 if not exist ".venv\Scripts\python.exe" goto make_venv
-goto have_venv
+".venv\Scripts\python.exe" -c "import sys; sys.exit(0 if sys.version_info[:3] == (3, 10, 11) else 1)" >nul 2>&1
+if not errorlevel 1 goto have_venv
+echo [setup] existing .venv is not Python %PY_VER%, rebuilding it ...
+rmdir /s /q ".venv"
+if exist ".venv" goto err_venv
 
 :make_venv
-REM Find a real Python 3.10+. Try the "py" launcher first - installed by the
-REM python.org installer even when PATH is not set - then "python".
-REM The Microsoft Store alias stub fails this check, so it is skipped.
-set "PY_CMD="
-py -3 -c "import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)" >nul 2>&1
-if not errorlevel 1 set "PY_CMD=py -3"
-if defined PY_CMD goto py_found
-python -c "import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)" >nul 2>&1
-if not errorlevel 1 set "PY_CMD=python"
-if defined PY_CMD goto py_found
-goto err_nopython
-
-:py_found
-echo [setup] creating virtual environment .venv with %PY_CMD% ...
-%PY_CMD% -m venv .venv
+echo [setup] creating virtual environment .venv with Python %PY_VER% ...
+"%PY_EXE%" -m venv .venv
 if errorlevel 1 goto err_venv
 
 :have_venv
@@ -97,21 +114,31 @@ echo [exit] doro closed.
 pause
 goto :eof
 
-:err_nopython
-echo [ERROR] Python 3.10 or newer was not found.
-echo [ERROR] A "Microsoft Store" message above means Windows only has its
-echo [ERROR] store shortcut, not a real Python. To fix:
-echo [ERROR]   1. Download Python 3.12 from https://www.python.org/downloads/
-echo [ERROR]   2. In the installer, tick "Add python.exe to PATH", then Install.
-echo [ERROR]   3. Optional: Settings - Apps - Advanced app settings -
-echo [ERROR]      App execution aliases, turn OFF python.exe and python3.exe.
-echo [ERROR]   4. Close this window and run run_doro.bat again.
+:err_pydl
+echo [ERROR] could not download Python %PY_VER%. Check the internet connection
+echo [ERROR] and run run_doro.bat again. Manual download:
+echo [ERROR]   %PY_URL%
+del /q "%PY_SETUP%" >nul 2>&1
+pause
+goto :eof
+
+:err_pysig
+echo [ERROR] the downloaded Python installer failed the signature check,
+echo [ERROR] so it was not run. Run run_doro.bat again to re-download.
+del /q "%PY_SETUP%" >nul 2>&1
+pause
+goto :eof
+
+:err_pyinst
+echo [ERROR] Python %PY_VER% did not install into .python310.
+echo [ERROR] If Apps and features already lists "Python 3.10.11", uninstall it,
+echo [ERROR] delete the .python310 folder, then run run_doro.bat again.
 pause
 goto :eof
 
 :err_venv
-echo [ERROR] failed to create venv with %PY_CMD%, see messages above.
-if exist ".venv" echo [ERROR] If .venv is half-made, delete the .venv folder and try again.
+echo [ERROR] failed to create .venv, see messages above.
+if exist ".venv" echo [ERROR] Close any running Doro, delete the .venv folder and try again.
 pause
 goto :eof
 
