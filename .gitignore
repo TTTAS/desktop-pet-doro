@@ -22,6 +22,7 @@ wheels/
 
 # Virtual Environment
 .venv/
+.python310/
 .venv-factory/
 venv/
 ENV/
