@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 
 from PySide6 import QtCore, QtGui, QtWidgets
@@ -13,7 +14,7 @@ from ....core.action.repository import (
     PET_DRAG_ACTION_KEY,
 )
 from ....core.state import StateService, Transition
-from ....core.state.models import TRANSITION_WILDCARD
+from ....core.state.models import TRANSITION_WILDCARD, normalize_state_key
 from ...components.frameless_dialog import FramelessDialog
 from ...components.gif_player import GifPlayer
 
@@ -67,6 +68,9 @@ class EditMoveStateDialog(FramelessDialog):
         self._action_service = action_service
         self.move_state_key = move_state_key
         self.is_edit = move_state_key is not None or is_action_edit
+        # Keep a new transition's gallery staged even after a partially successful save.
+        self._transition_draft = not self.is_edit
+        self._pending_transition_gifs: list[Path] = []
         self.action_type = "action" if is_action_edit else "movement"
 
         self.setMinimumWidth(600)
@@ -279,6 +283,7 @@ class EditMoveStateDialog(FramelessDialog):
         if is_movement:
             self.info_label.setText(
                 "💡 Movement: LLM determines distance at runtime. Direction can be 'any', 'left', 'right', etc."
+                " 共用姿勢圖庫按 OK 立即保存；取消新增動作也會保留圖庫變更。"
             )
         elif is_action:
             self._update_action_info()
@@ -287,6 +292,14 @@ class EditMoveStateDialog(FramelessDialog):
                 "💡 Transition: Animation plays when changing from one state to another. "
                 "「any」matches every state; an exact From/To pair wins over any. "
                 "Use 'Manage GIFs...' to add multiple GIFs for random selection."
+            )
+            self.info_label.setText(
+                self.info_label.text()
+                + (
+                    " 動畫先暫存選擇，按此視窗 OK 才保存；取消新增不會匯入動畫。"
+                    if self._transition_draft
+                    else " 圖庫按 OK 立即保存；外層取消不會復原圖庫變更。"
+                )
             )
         if self._settings_only:
             self.info_label.setText("這裡只編輯動作設定。新增或刪除動畫，請使用卡片上的 GIFs。")
@@ -408,9 +421,29 @@ class EditMoveStateDialog(FramelessDialog):
         if self.action_type == "movement":
             return self._manage_movement_gifs()
 
-        key = self.key_edit.text().strip()
+        key = normalize_state_key(self.key_edit.text())
         if not key:
             QtWidgets.QMessageBox.warning(self, "Validation", "Please enter a key first.")
+            return
+
+        if self._transition_draft:
+            dialog = GifGalleryDialog(
+                key,
+                "待匯入轉場動畫",
+                [],
+                parent=self,
+                allow_empty=True,
+                pending_paths=self._pending_transition_gifs,
+            )
+            note = QtWidgets.QLabel("這裡只調整待匯入清單；回到動作視窗按 OK 才保存動畫。")
+            note.setWordWrap(True)
+            dialog.content_layout.insertWidget(0, note)
+            try:
+                if dialog.exec() == QtWidgets.QDialog.DialogCode.Accepted:
+                    self._pending_transition_gifs = dialog.added_paths
+                    self._update_transition_draft_status()
+            finally:
+                dialog.cleanup()
             return
 
         gif_paths = self.service.list_transition_gif_paths(key)
@@ -432,6 +465,9 @@ class EditMoveStateDialog(FramelessDialog):
             else:
                 self.gif_status_label.setText("No GIF selected")
                 self.gif_status_label.setStyleSheet("color: #9c6b8a;")
+
+    def _update_transition_draft_status(self) -> None:
+        self.gif_status_label.setText(f"{len(self._pending_transition_gifs)} GIF(s) 待匯入")
 
     def _manage_movement_gifs(self):
         from ..state.gif_gallery_dialog import GifGalleryDialog, apply_gallery_changes
@@ -620,7 +656,7 @@ class EditMoveStateDialog(FramelessDialog):
 
     def _save_movement(self):
         """Save movement state."""
-        key = self.key_edit.text().strip()
+        key = normalize_state_key(self.key_edit.text())
 
         # Check duplicate key (only for new)
         if not self.is_edit and self.service.get_move_state(key):
@@ -640,12 +676,6 @@ class EditMoveStateDialog(FramelessDialog):
 
         default_speed = self.speed_combo.currentText()
 
-        # If user selected a GIF, upload it for the associated state
-        if self.selected_gif_path and not self.service.set_gif(state_key, self.selected_gif_path):
-            QtWidgets.QMessageBox.warning(
-                self, "Warning", "Movement state will be saved, but failed to upload GIF."
-            )
-
         # Save movement state (service.add_move_state takes individual parameters, not MoveState object)
         try:
             self.service.add_move_state(
@@ -655,13 +685,14 @@ class EditMoveStateDialog(FramelessDialog):
                 distance=None,
                 speed=default_speed,
             )
-            self.accept()
         except Exception as e:
             QtWidgets.QMessageBox.warning(self, "Save", f"Failed to save movement state: {e}")
+            return
+        self._finish_saved_action(key, self.service.set_gif, state_key)
 
     def _save_transition(self):
         """Save transition state."""
-        key = self.key_edit.text().strip()
+        key = normalize_state_key(self.key_edit.text())
 
         # Check duplicate key (only for new)
         if not self.is_edit and self.service.get_transition(key):
@@ -685,25 +716,10 @@ class EditMoveStateDialog(FramelessDialog):
             )
             return
 
-        # Upload custom transition GIF if selected (uses multi-GIF service)
-        transition_gif_id = None
-        if self.selected_gif_path:
-            if self.service.add_transition_gif(key, self.selected_gif_path):
-                # Sanitize key for a gif_id marker
-                safe_key = "".join(ch if ch.isalnum() or ch in ("-", "_") else "_" for ch in key)
-                transition_gif_id = f"{safe_key}.gif"
-            else:
-                QtWidgets.QMessageBox.warning(
-                    self,
-                    "Warning",
-                    "Failed to upload GIF. Transition will be saved without custom GIF.",
-                )
-
-        # For edits, preserve existing gif_id if we didn't upload a new one
-        if not transition_gif_id and self.is_edit:
-            existing = self.service.get_transition(key)
-            if existing:
-                transition_gif_id = existing.transition_gif_id
+        # Pool GIFs are resolved by transition key. Keep any legacy fallback;
+        # importing new artwork happens only after these settings are saved.
+        existing = self.service.get_transition(key) if self.is_edit else None
+        transition_gif_id = existing.transition_gif_id if existing else None
 
         # Create Transition
         transition = Transition(
@@ -716,14 +732,62 @@ class EditMoveStateDialog(FramelessDialog):
         # Save
         try:
             result = self.service.add_transition(transition)
-            if result:
-                self.accept()
-            else:
+            if not result:
                 QtWidgets.QMessageBox.warning(
-                    self, "Save", "Failed to save transition (save_all returned False)."
+                    self, "Save", "Failed to save transition. Please try again."
                 )
+                return
         except Exception as e:
             QtWidgets.QMessageBox.warning(self, "Save", f"Failed to save transition: {e}")
+            return
+        self._finish_saved_action(key, self.service.add_transition_gif, key)
+
+    def _finish_saved_action(
+        self, key: str, upload_gif: Callable[[str, Path], bool], asset_key: str
+    ) -> None:
+        """Keep a committed action editable when its optional artwork needs retrying."""
+        self.is_edit = True
+        self.move_state_key = key
+        self.key_edit.setEnabled(False)
+        if hasattr(self, "type_combo"):
+            self.type_combo.setEnabled(False)
+        if self.action_type == "transition" and self._pending_transition_gifs:
+            self.cleanup()
+            remaining = []
+            failures = []
+            for path in self._pending_transition_gifs:
+                try:
+                    if not upload_gif(asset_key, path):
+                        raise RuntimeError("無法匯入")
+                except Exception as exc:
+                    remaining.append(path)
+                    failures.append(f"{path.name}：{exc}")
+            self._pending_transition_gifs = remaining
+            self._update_transition_draft_status()
+            if failures:
+                self.info_label.setText(
+                    "動作設定與成功匯入的動畫已保存。圖庫可調整剩餘清單，按 OK 重試；"
+                    "取消會保留已保存的部分。"
+                )
+                QtWidgets.QMessageBox.warning(
+                    self, "部分 GIF 匯入未完成", self.info_label.text() + "\n" + "\n".join(failures)
+                )
+                return
+        if self.selected_gif_path is not None:
+            self.cleanup()
+            try:
+                if not upload_gif(asset_key, self.selected_gif_path):
+                    raise RuntimeError("無法匯入所選 GIF。")
+            except Exception as exc:
+                QtWidgets.QMessageBox.warning(
+                    self,
+                    "Save",
+                    f"動作設定已保存，但 GIF 匯入失敗：{exc}\n"
+                    "已保留所選檔案，請按 OK 重試或重新選擇。取消會保留已保存的設定。",
+                )
+                return
+            self.selected_gif_path = None
+        self.accept()
 
     def cleanup(self) -> None:
         """Release preview handles on OK, Cancel, window close and before file edits."""

@@ -298,7 +298,7 @@ class StateManagerDialog(FramelessDialog):
             self._populate()
 
     def _on_edit_gif(self, state_key: str):
-        from .gif_gallery_dialog import GifGalleryDialog
+        from .gif_gallery_dialog import GifGalleryDialog, apply_gallery_changes
 
         state = self.service.get_state(state_key)
         if not state:
@@ -313,23 +313,21 @@ class StateManagerDialog(FramelessDialog):
         finally:
             # accept()/reject() call hide(), not close(), so the dialog's
             # closeEvent (and the cleanup it runs) never fires. Release the
-            # preview QMovies' file handles now — before we try to delete any
-            # GIF file — or Windows refuses the unlink with WinError 32.
+            # preview QMovies and their buffers before applying gallery edits.
             dialog.cleanup()
 
         if not accepted:
             return
 
-        # Our own state cards stream these same GIFs via QMovie (a shared
-        # GifPlayer), which keeps the files open and would block the unlink
-        # below on Windows (WinError 32). Release those handles before touching
-        # the files; _populate() at the end rebuilds the previews afresh.
-        self._gif_player.clear()
-
-        for filename in dialog.removed_filenames:
-            self.service.remove_gif(state_key, filename)
-        for path in dialog.added_paths:
-            self.service.add_gif(state_key, path)
+        # Discard our cards' old animation snapshots before editing files;
+        # _populate() rebuilds previews from the resulting assets.
+        apply_gallery_changes(
+            dialog,
+            self,
+            self._gif_player.clear,
+            lambda filename: self.service.remove_gif(state_key, filename),
+            lambda path: self.service.add_gif(state_key, path),
+        )
 
         self._populate()
 
@@ -350,8 +348,7 @@ class StateManagerDialog(FramelessDialog):
         if reply != QtWidgets.QMessageBox.StandardButton.Yes:
             return
 
-        # The cards stream every state's GIF via QMovie, which keeps the files
-        # open; Windows then refuses to delete them (WinError 32). Release first.
+        # Release the old card previews before deleting and rebuilding the grid.
         self._gif_player.clear()
         try:
             removed = self.service.remove_state(key)
@@ -368,8 +365,8 @@ class StateManagerDialog(FramelessDialog):
             QtWidgets.QMessageBox.information(
                 self,
                 "Remove state",
-                f"已刪除狀態「{key}」。它的 GIF 檔案仍被其他程式使用中，"
-                "關閉這個視窗或結束 Doro 時會再自動刪除。",
+                f"已刪除狀態「{key}」，但素材或清理紀錄尚未清理完成（可能被占用或沒有權限）。"
+                "關閉此視窗、結束 Doro 或下次啟動時會重試；清理完成前無法重建同名狀態。",
             )
 
     # ── Lifecycle ──

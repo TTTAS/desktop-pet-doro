@@ -72,8 +72,11 @@ class PresenceDialog(QtWidgets.QDialog):
                 }
             )
         except (ImportError, OSError, ValueError) as exc:
+            self.status.setText(self._controller.status)
             QtWidgets.QMessageBox.warning(
-                self, "無法啟用", "請確認已安裝 doro 的 web 依賴，且埠號未被占用。\n" + str(exc)
+                self,
+                "無法套用分頁設定",
+                "請確認設定檔可寫入、已安裝 doro 的 web 依賴，且連線埠未被占用。\n" + str(exc),
             )
             return
         self.accept()

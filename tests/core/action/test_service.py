@@ -35,12 +35,11 @@ class FakeGifRepository:
 
 
 class RecordingStateService:
-    """Captures ensure_action_state / update_state / store_gif calls."""
+    """Captures ensure_action_state / update_state calls."""
 
     def __init__(self):
         self.ensure_calls: list[tuple[str, str, str | None]] = []
         self.update_calls: list[tuple[str, dict]] = []
-        self.store_returns: str | None = "stored_gif_id"
 
     def ensure_action_state(self, *, key, label, gif_id=None):
         self.ensure_calls.append((key, label, gif_id))
@@ -48,9 +47,6 @@ class RecordingStateService:
     def update_state(self, key, **changes):
         self.update_calls.append((key, dict(changes)))
         return True
-
-    def store_gif(self, source_path, state_key):
-        return self.store_returns
 
 
 # ─── Bootstrap behaviour ──────────────────────────────────────────
@@ -280,30 +276,6 @@ def test_resolve_returns_none_when_no_asset_path_works(tmp_path):
 # ─── bind_click_gif ───────────────────────────────────────────────
 
 
-def test_bind_click_gif_writes_to_repo_and_state(tmp_path):
-    storage = tmp_path / "state"
-    storage.mkdir()
-    source = tmp_path / "new_click.gif"
-    source.write_bytes(b"gif")
-
-    repo = FakeActionRepository()
-    repo.load()
-    gif_repo = FakeGifRepository(storage)
-    state_service = RecordingStateService()
-    state_service.store_returns = "click_action/new_click.gif"
-
-    service = ActionService(repo, state_service, gif_repo)
-    assert service.bind_click_gif(source) is True
-
-    # ActionRepository has the new gif_id
-    assert repo.get(CLICK_ACTION_KEY).gif_id == "click_action/new_click.gif"
-    # State got updated as well so next set_state renders it.
-    assert (
-        CLICK_ACTION_STATE_KEY,
-        {"gif_id": "click_action/new_click.gif"},
-    ) in state_service.update_calls
-
-
 def test_bind_click_gif_returns_false_when_source_missing(tmp_path):
     repo = FakeActionRepository()
     repo.load()
@@ -314,24 +286,6 @@ def test_bind_click_gif_returns_false_when_source_missing(tmp_path):
 
     assert service.bind_click_gif(tmp_path / "does_not_exist.gif") is False
     # No write happened.
-    assert repo.get(CLICK_ACTION_KEY).gif_id is None
-
-
-def test_bind_click_gif_aborts_when_state_store_fails(tmp_path):
-    """If StateService.store_gif refuses, ActionRepository must not be touched."""
-    storage = tmp_path / "state"
-    storage.mkdir()
-    source = tmp_path / "click.gif"
-    source.write_bytes(b"gif")
-
-    repo = FakeActionRepository()
-    repo.load()
-    gif_repo = FakeGifRepository(storage)
-    state_service = RecordingStateService()
-    state_service.store_returns = None  # simulate failure
-
-    service = ActionService(repo, state_service, gif_repo)
-    assert service.bind_click_gif(source) is False
     assert repo.get(CLICK_ACTION_KEY).gif_id is None
 
 

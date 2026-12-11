@@ -1,10 +1,11 @@
 """Tests for multi-GIF per state support."""
 
+import shutil
 from pathlib import Path
 
 import pytest
 
-from doro_app.core.exceptions import GifNotFoundError
+from doro_app.core.exceptions import GifNotFoundError, GifStorageError
 from doro_app.core.state.repository import GifRepository
 
 # ═══════════════════════════════════════════════════════════
@@ -118,6 +119,64 @@ class TestGifRepositoryPickRandomGif:
 class TestGifRepositoryAddGif:
     """Test adding GIFs to a state's subfolder."""
 
+    @pytest.mark.parametrize("commit_before_error", [False, True])
+    def test_staged_import_exception_restores_original(self, tmp_path, commit_before_error):
+        repo = GifRepository(tmp_path)
+        primary = tmp_path / "stand.gif"
+        primary.write_bytes(b"original")
+        source = tmp_path / "source.webp"
+        source.write_bytes(b"new animation")
+        with (
+            pytest.raises(ValueError, match="caller failed"),
+            repo.stage_gif_import(source, "stand") as pending,
+        ):
+            assert repo.get_path(pending.resource_id).read_bytes() == b"new animation"
+            if commit_before_error:
+                pending.commit()
+            raise ValueError("caller failed")
+        assert primary.read_bytes() == b"original"
+        assert repo.list_gifs("stand") == []
+        assert list((tmp_path / "stand").iterdir()) == []
+
+    @pytest.mark.parametrize("failure", ["remove_new", "restore_old"])
+    def test_import_rollback_attempts_both_steps_and_reports_failure(
+        self, tmp_path, monkeypatch, failure
+    ):
+        repo = GifRepository(tmp_path)
+        primary = tmp_path / "stand.gif"
+        primary.write_bytes(b"original")
+        source = tmp_path / "source.webp"
+        source.write_bytes(b"new animation")
+        unlink = Path.unlink
+        replace = Path.replace
+
+        def fail_remove(path, *args, **kwargs):
+            if path.suffix == ".webp" and path.parent.name == "stand":
+                raise OSError("locked new file")
+            return unlink(path, *args, **kwargs)
+
+        def fail_restore(path, destination):
+            if Path(destination) == primary:
+                raise OSError("locked original path")
+            return replace(path, destination)
+
+        with pytest.raises(GifStorageError) as error, repo.stage_gif_import(source, "stand"):
+            if failure == "remove_new":
+                monkeypatch.setattr(Path, "unlink", fail_remove)
+            else:
+                monkeypatch.setattr(Path, "replace", fail_restore)
+            # Do not commit, forcing rollback on normal context exit.
+        if failure == "remove_new":
+            assert primary.read_bytes() == b"original"
+            remaining = repo.list_gifs("stand")
+            assert len(remaining) == 1
+            assert remaining[0].read_bytes() == b"new animation"
+        else:
+            remaining = repo.list_gifs("stand")
+            assert len(remaining) == 1
+            assert remaining[0].read_bytes() == b"original"
+        assert str(remaining[0]) in str(error.value)
+
     def test_add_gif_creates_subfolder(self, tmp_path):
         source = tmp_path / "my_gif.gif"
         source.write_bytes(b"GIF89a")
@@ -209,6 +268,93 @@ class TestGifRepositoryAddGif:
         repo = GifRepository(tmp_path)
         with pytest.raises(GifNotFoundError):
             repo.add_gif(tmp_path / "nonexistent.gif", "stand")
+
+    @pytest.mark.parametrize("extension", [".gif", ".apng", ".webp"])
+    def test_add_current_single_file_as_source(self, tmp_path, extension):
+        primary = tmp_path / f"stand{extension}"
+        primary.write_bytes(b"original animation")
+        repo = GifRepository(tmp_path)
+
+        resource_id = repo.add_gif(primary, "stand")
+
+        assert repo.get_path(resource_id).read_bytes() == b"original animation"
+        assert len(repo.list_gifs("stand")) == 2
+        assert all(p.read_bytes() == b"original animation" for p in repo.list_gifs("stand"))
+        assert not primary.exists()
+
+    @pytest.mark.parametrize("layout", ["empty", "single", "pool"])
+    def test_partial_copy_failure_preserves_existing_artwork(self, tmp_path, monkeypatch, layout):
+        storage = tmp_path / "storage"
+        repo = GifRepository(storage)
+        source = tmp_path / "new.gif"
+        source.write_bytes(b"new animation")
+        if layout == "single":
+            (storage / "stand.gif").write_bytes(b"old animation")
+        elif layout == "pool":
+            (storage / "stand").mkdir()
+            (storage / "stand" / "stand_1.gif").write_bytes(b"old animation")
+        before = {p.relative_to(storage): p.read_bytes() for p in storage.rglob("*") if p.is_file()}
+
+        def partial_copy(src, dst):
+            Path(dst).write_bytes(b"partial")
+            raise OSError("disk full")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(shutil, "copy2", partial_copy)
+            with pytest.raises(GifStorageError, match="disk full"):
+                repo.add_gif(source, "stand")
+
+        after = {p.relative_to(storage): p.read_bytes() for p in storage.rglob("*") if p.is_file()}
+        assert after == before
+        resource_id = repo.add_gif(source, "stand")
+        assert repo.get_path(resource_id).read_bytes() == b"new animation"
+
+    @pytest.mark.parametrize("failure", ["migration", "publish"])
+    def test_rename_failure_restores_single_file(self, tmp_path, monkeypatch, failure):
+        primary = tmp_path / "stand.gif"
+        primary.write_bytes(b"old animation")
+        source = tmp_path / "new.gif"
+        source.write_bytes(b"new animation")
+        repo = GifRepository(tmp_path)
+        replace = Path.replace
+
+        def fail_selected_replace(path, target):
+            if (failure == "migration" and path == primary) or (
+                failure == "publish" and Path(target).name == "stand_2.gif"
+            ):
+                raise OSError("file is locked")
+            return replace(path, target)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(Path, "replace", fail_selected_replace)
+            with pytest.raises(GifStorageError, match="file is locked"):
+                repo.add_gif(source, "stand")
+        assert primary.read_bytes() == b"old animation"
+        assert list((tmp_path / "stand").iterdir()) == []
+        assert repo.pick_random_gif("stand") == primary
+        assert repo.get_path(repo.add_gif(source, "stand")).read_bytes() == b"new animation"
+
+    def test_failed_restore_retains_original_and_reports_recovery_path(self, tmp_path, monkeypatch):
+        primary = tmp_path / "stand.gif"
+        primary.write_bytes(b"original animation")
+        source = tmp_path / "new.gif"
+        source.write_bytes(b"new animation")
+        repo = GifRepository(tmp_path)
+        replace = Path.replace
+        migrated = tmp_path / "stand" / "stand_1.gif"
+
+        def fail_after_migration(path, target):
+            if path == primary:
+                return replace(path, target)
+            raise OSError("file is locked")
+
+        monkeypatch.setattr(Path, "replace", fail_after_migration)
+        with pytest.raises(GifStorageError) as error:
+            repo.add_gif(source, "stand")
+        assert str(migrated) in str(error.value)
+        assert migrated.read_bytes() == b"original animation"
+        assert list(migrated.parent.iterdir()) == [migrated]
+        assert repo.pick_random_gif("stand") == migrated
 
 
 class TestGifRepositoryRemoveGif:
@@ -314,15 +460,6 @@ class TestStateServiceMultiGif:
         result = state_service_with_mocks.get_gif_path("stand")
 
         assert result == Path("/fake/stand.gif")
-
-    def test_add_gif_delegates_to_manager(self, state_service_with_mocks, mock_gif_repo):
-        state_service_with_mocks.add_state("stand", "Stand")
-        mock_gif_repo.add_gif.return_value = "stand/stand_1.gif"
-
-        result = state_service_with_mocks.add_gif("stand", Path("/source.gif"))
-
-        assert result is True
-        mock_gif_repo.add_gif.assert_called_once()
 
     def test_add_gif_returns_false_for_missing_state(self, state_service_with_mocks):
         result = state_service_with_mocks.add_gif("nonexistent", Path("/source.gif"))

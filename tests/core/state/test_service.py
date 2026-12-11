@@ -3,7 +3,42 @@
 from pathlib import Path
 from unittest.mock import Mock
 
+import pytest
+
+from doro_app.core.exceptions import ConfigSaveError
 from doro_app.core.state import StateService
+
+
+@pytest.mark.parametrize("method", ["update_visual_config", "update_state_visual"])
+def test_failed_visual_save_preserves_state_and_suppresses_events(
+    state_service_with_mocks, mock_state_repo, method
+):
+    service = state_service_with_mocks
+    original = service.add_state("visual", "Visual")
+    service.set_state("visual")
+    service.on_states_modified = Mock()
+    service.on_state_changed = Mock()
+    update = getattr(service, method)
+    mock_state_repo.save_all.side_effect = ConfigSaveError("states.json", "disk full")
+
+    if method == "update_state_visual":
+        # This older API propagates save errors; keep its exception contract.
+        with pytest.raises(ConfigSaveError):
+            update("visual", bubble_visible=False, bubble_alpha=100)
+    else:
+        assert update("visual", bubble_visible=False, bubble_alpha=100) is False
+
+    assert service.get_state("visual") == original
+    service.on_states_modified.assert_not_called()
+    service.on_state_changed.assert_not_called()
+    mock_state_repo.save_all.side_effect = None
+    assert update("visual", bubble_visible=False, bubble_alpha=100)
+    assert service.get_state("visual").visual.bubble_visible is False
+    assert service.get_state("visual").visual.bubble_alpha == 100
+    if method == "update_visual_config":
+        service.on_states_modified.assert_called_once()
+    else:
+        service.on_state_changed.assert_called_once()
 
 
 class TestStateServiceInitialization:
@@ -93,6 +128,21 @@ class TestStateOperations:
         """Test that updating non-existent state returns False."""
         result = state_service_with_mocks.update_state("missing", label="New Label")
         assert result is False
+
+    def test_failed_update_keeps_original_and_does_not_emit_success(
+        self, state_service_with_mocks, mock_state_repo
+    ):
+        service = state_service_with_mocks
+        original = service.add_state("saved", "Original")
+        callback = Mock()
+        service.on_states_modified = callback
+        mock_state_repo.save_all.side_effect = ConfigSaveError("states.json", "disk full")
+        assert service.update_state("saved", label="Unsaved") is False
+        assert service.get_state("saved") == original
+        callback.assert_not_called()
+        mock_state_repo.save_all.side_effect = None
+        assert service.update_state("saved", label="Saved") is True
+        callback.assert_called_once()
 
     def test_remove_state_deletes_state(self, state_service_with_mocks: StateService):
         """Test removing a state."""

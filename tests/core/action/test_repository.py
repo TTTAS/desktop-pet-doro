@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import json
+import os
+import tempfile
 
 import pytest
 
 from doro_app.core.action.repository import (
     CLICK_ACTION_KEY,
+    PET_CLICK_ACTION_KEY,
     ActionEntry,
     ActionRepository,
 )
@@ -133,3 +136,89 @@ def test_actionentry_from_dict_fills_defaults():
     assert entry.display_name == "Click"
     assert entry.gif_id is None
     assert entry.is_builtin is False
+
+
+@pytest.mark.parametrize("key", [CLICK_ACTION_KEY, PET_CLICK_ACTION_KEY])
+@pytest.mark.parametrize("new_id", [None, "新動作/動畫.webp"])
+def test_failed_binding_update_restores_live_entry(actions_path, monkeypatch, key, new_id):
+    repo = ActionRepository(actions_path)
+    repo.load()
+    assert repo.update_gif_id(key, "previous.gif")
+    previous = repo.get(key)
+    original = actions_path.read_bytes()
+
+    with monkeypatch.context() as patch:
+        patch.setattr(repo, "save", lambda: False)
+        assert repo.update_gif_id(key, new_id) is False
+
+    assert repo.get(key) == previous
+    assert actions_path.read_bytes() == original
+    # Saving an unrelated entry later must not accidentally commit the failed edit.
+    other = PET_CLICK_ACTION_KEY if key == CLICK_ACTION_KEY else CLICK_ACTION_KEY
+    assert repo.update_gif_id(other, "other.gif")
+    fresh = ActionRepository(actions_path)
+    fresh.load()
+    assert fresh.get(key) == previous
+    assert repo.update_gif_id(key, new_id)
+    fresh.load()
+    assert fresh.get(key).gif_id == new_id
+
+
+@pytest.mark.parametrize("failure", ["create", "write", "fsync", "replace"])
+@pytest.mark.parametrize("existing", [False, True])
+def test_storage_failure_preserves_actions_and_allows_retry(
+    tmp_path, monkeypatch, failure, existing
+):
+    path = tmp_path / "nested" / "actions.json"
+    repo = ActionRepository(path)
+    repo.load()
+    original = None
+    if existing:
+        assert repo.update_gif_id(PET_CLICK_ACTION_KEY, "old.gif")
+        original = path.read_bytes()
+    previous = repo.all_entries()
+
+    def fail(*args, **kwargs):
+        raise OSError("simulated storage failure")
+
+    with monkeypatch.context() as patch:
+        if failure == "create":
+            patch.setattr(tempfile, "NamedTemporaryFile", fail)
+        elif failure == "write":
+            create_temp = tempfile.NamedTemporaryFile
+
+            def partial_write_file(*args, **kwargs):
+                handle = create_temp(*args, **kwargs)
+                write = handle.write
+
+                def partial_write(content):
+                    write(content[:10])
+                    handle.flush()
+                    fail()
+
+                patch.setattr(handle, "write", partial_write)
+                return handle
+
+            patch.setattr(tempfile, "NamedTemporaryFile", partial_write_file)
+        else:
+            patch.setattr(os, failure, fail)
+        assert repo.update_gif_id(PET_CLICK_ACTION_KEY, "新動作/動畫.webp") is False
+
+    assert repo.all_entries() == previous
+    if existing:
+        assert path.read_bytes() == original
+        fresh = ActionRepository(path)
+        fresh.load()
+        assert fresh.all_entries() == previous
+        assert list(path.parent.iterdir()) == [path]
+    else:
+        assert not path.exists()
+        assert list(path.parent.iterdir()) == []
+
+    assert repo.update_gif_id(PET_CLICK_ACTION_KEY, "新動作/動畫.webp")
+    fresh = ActionRepository(path)
+    fresh.load()
+    assert fresh.get(PET_CLICK_ACTION_KEY).gif_id == "新動作/動畫.webp"
+    assert fresh.get(CLICK_ACTION_KEY) == repo.get(CLICK_ACTION_KEY)
+    assert "新動作" in path.read_text(encoding="utf-8")
+    assert list(path.parent.iterdir()) == [path]

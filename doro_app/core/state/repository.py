@@ -5,10 +5,15 @@ from __future__ import annotations
 import json
 import random
 import shutil
+import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from ...utils.atomic_file import write_text_atomically
 from ...utils.logger import get_logger
 from ..exceptions import (
     ConfigLoadError,
@@ -27,6 +32,17 @@ ANIMATED_EXTENSIONS = (".gif", ".apng", ".webp")
 def _is_animated_file(path: Path) -> bool:
     """Check if a path has a supported animated image extension."""
     return path.suffix.lower() in ANIMATED_EXTENSIONS and path.is_file()
+
+
+@dataclass
+class _PendingGifImport:
+    """A published import that remains reversible until its owner commits it."""
+
+    resource_id: str
+    committed: bool = False
+
+    def commit(self) -> None:
+        self.committed = True
 
 
 class GifRepository:
@@ -60,23 +76,78 @@ class GifRepository:
             GifNotFoundError: Source file does not exist
             GifStorageError: Failed to copy file
         """
+        with self.stage_gif_replacement(source_path, state_key) as pending:
+            pending.commit()
+            return pending.resource_id
+
+    @contextmanager
+    def stage_gif_replacement(
+        self, source_path: Path, state_key: str
+    ) -> Iterator[_PendingGifImport]:
+        """Replace a single file, keeping a backup until the caller commits.
+
+        Copy to a temporary file before publishing. On an uncommitted exit,
+        restore the old file (or remove the new file when no original existed).
+        A failed restore retains its backup for recovery. This is synchronous
+        rollback, not crash recovery or coordination between multiple writers.
+        """
         if not source_path.is_file():
             raise GifNotFoundError(str(source_path))
-
         dest_path = self._primary_path(state_key)
-
-        # If source and dest are the same file, just return resource ID
+        staged = None
+        backup = None
+        published = False
+        committed = False
         try:
+            pending = _PendingGifImport(self._to_resource_id(dest_path))
             if source_path.resolve() == dest_path.resolve():
-                return self._to_resource_id(dest_path)
-        except OSError as e:
-            raise GifStorageError(f"Failed to resolve path: {e}")
-
-        try:
-            shutil.copy2(source_path, dest_path)
-            return self._to_resource_id(dest_path)
-        except OSError as e:
-            raise GifStorageError(f"Failed to copy GIF: {e}")
+                yield pending
+                return
+            with tempfile.NamedTemporaryFile(
+                dir=self.storage_dir, suffix=".tmp", delete=False
+            ) as f:
+                staged = Path(f.name)
+            shutil.copy2(source_path, staged)
+            if dest_path.is_file():
+                with tempfile.NamedTemporaryFile(
+                    dir=self.storage_dir, suffix=".replacement-backup", delete=False
+                ) as f:
+                    backup = Path(f.name)
+                shutil.copy2(dest_path, backup)
+            staged.replace(dest_path)
+            staged = None
+            published = True
+            yield pending
+            committed = pending.committed
+        except OSError as exc:
+            raise GifStorageError(f"Failed to replace GIF: {exc}") from exc
+        finally:
+            rollback_error = None
+            if published and not committed:
+                try:
+                    if backup is not None:
+                        backup.replace(dest_path)
+                        backup = None
+                    else:
+                        dest_path.unlink(missing_ok=True)
+                except OSError as exc:
+                    rollback_error = (
+                        f"Failed to restore GIF {dest_path}; backup retained at {backup}: {exc}"
+                        if backup is not None
+                        else f"Failed to remove uncommitted GIF {dest_path}: {exc}"
+                    )
+            # Never discard the only remaining original after a failed restore.
+            for temporary in (staged, backup if rollback_error is None else None):
+                if temporary is not None:
+                    try:
+                        temporary.unlink(missing_ok=True)
+                    except OSError as exc:
+                        logger.warning(
+                            "Failed to remove replacement temporary %s: %s", temporary, exc
+                        )
+            if rollback_error is not None:
+                logger.error(rollback_error)
+                raise GifStorageError(rollback_error)
 
     def get_path(self, resource_id: str) -> Path | None:
         """
@@ -218,7 +289,7 @@ class GifRepository:
         Add a GIF to a state's subfolder.
 
         Creates the subfolder if needed. If a single-file GIF ({key}.gif) exists,
-        it is automatically migrated into the subfolder first.
+        it is migrated only after the incoming file has been copied completely.
         Auto-generates sequential filenames ({key}_1.gif, {key}_2.gif, ...).
 
         Args:
@@ -232,40 +303,85 @@ class GifRepository:
             GifNotFoundError: Source file does not exist
             GifStorageError: Failed to copy file
         """
+        with self.stage_gif_import(source_path, state_key) as pending:
+            pending.commit()
+            return pending.resource_id
+
+    @contextmanager
+    def stage_gif_import(self, source_path: Path, state_key: str) -> Iterator[_PendingGifImport]:
+        """Import for a subsequent settings save; commit only after it succeeds.
+
+        Leaving without commit, or raising, removes this import and restores any
+        migrated single file. Nest imports in LIFO order for a multi-file edit.
+        This is synchronous rollback, not crash recovery or concurrent writing.
+        """
         if not source_path.is_file():
             raise GifNotFoundError(str(source_path))
 
         state_dir = self._state_dir(state_key)
-        state_dir.mkdir(parents=True, exist_ok=True)
-
         safe_key = self._sanitize_key(state_key)
-
-        # Preserve the source file extension (.gif, .apng, .webp, etc.)
         ext = source_path.suffix.lower() if source_path.suffix else ".gif"
-
-        # Auto-migrate: move single file into subfolder if transitioning to multi
         primary = self._primary_path(state_key)
-        if primary.is_file() and not self.list_gifs(state_key):
-            migrated = state_dir / f"{safe_key}_1{primary.suffix}"
-            try:
-                shutil.move(str(primary), str(migrated))
-            except OSError as e:
-                raise GifStorageError(f"Failed to migrate single-file GIF: {e}")
-
-        # Find next available index
-        existing = self.list_gifs(state_key)
-        index = len(existing) + 1
-        dest = state_dir / f"{safe_key}_{index}{ext}"
-        # Handle collision (shouldn't happen normally)
-        while dest.exists():
-            index += 1
-            dest = state_dir / f"{safe_key}_{index}{ext}"
-
+        staged = None
+        migrated = None
+        published = None
+        committed = False
         try:
-            shutil.copy2(source_path, dest)
-            return self._to_resource_id(dest)
+            state_dir.mkdir(parents=True, exist_ok=True)
+            # A .tmp file is never selected as an animation. Close it before
+            # copying/replacing for Windows, and copy before moving the primary
+            # because the user may have selected that very file as the source.
+            with tempfile.NamedTemporaryFile(dir=state_dir, suffix=".tmp", delete=False) as temp:
+                staged = Path(temp.name)
+            shutil.copy2(source_path, staged)
+
+            existing = self.list_gifs(state_key)
+            if primary.is_file() and not existing:
+                index = 1
+                target = state_dir / f"{safe_key}_{index}{primary.suffix}"
+                while target.exists():
+                    index += 1
+                    target = state_dir / f"{safe_key}_{index}{primary.suffix}"
+                primary.replace(target)
+                migrated = target
+
+            index = len(existing) + (1 if migrated else 0) + 1
+            dest = state_dir / f"{safe_key}_{index}{ext}"
+            while dest.exists():
+                index += 1
+                dest = state_dir / f"{safe_key}_{index}{ext}"
+            staged.replace(dest)
+            staged = None
+            published = dest
+            pending = _PendingGifImport(self._to_resource_id(dest))
+            yield pending
+            committed = pending.committed
         except OSError as e:
-            raise GifStorageError(f"Failed to copy GIF: {e}")
+            raise GifStorageError(f"Failed to add GIF: {e}") from e
+        finally:
+            rollback_errors = []
+            if not committed:
+                if published is not None:
+                    try:
+                        published.unlink(missing_ok=True)
+                    except OSError as error:
+                        rollback_errors.append(
+                            f"Failed to remove uncommitted GIF {published}: {error}"
+                        )
+                if migrated is not None:
+                    try:
+                        migrated.replace(primary)
+                    except OSError as error:
+                        rollback_errors.append(
+                            f"Original remains at {migrated}; failed to restore {primary}: {error}"
+                        )
+            if staged is not None:
+                try:
+                    staged.unlink(missing_ok=True)
+                except OSError as cleanup_error:
+                    logger.warning("Failed to remove staged GIF %s: %s", staged, cleanup_error)
+            if rollback_errors:
+                raise GifStorageError("; ".join(rollback_errors))
 
     def remove_gif(self, state_key: str, filename: str) -> bool:
         """
@@ -401,6 +517,15 @@ class StateRepository:
 
     def __init__(self, config_path: Path):
         self.config_path = config_path
+        self._builtin_visuals: dict[str, VisualConfig] = {}
+
+    def get_builtin_visuals(self) -> dict[str, VisualConfig]:
+        """Return built-in preferences from the last successful load/save.
+
+        Call load_all() first when opening a repository. These preferences
+        overlay runtime-built states; they must not create custom states.
+        """
+        return dict(self._builtin_visuals)
 
     def load_all(self) -> dict[str, State]:
         """
@@ -414,6 +539,7 @@ class StateRepository:
         """
         if not self.config_path.is_file():
             logger.debug(f"No state config file found at {self.config_path}")
+            self._builtin_visuals = {}
             return {}
 
         try:
@@ -429,53 +555,70 @@ class StateRepository:
 
         if not isinstance(data, dict):
             logger.error(f"State config is not a dict: {type(data)}")
+            self._builtin_visuals = {}
             return {}
 
         states = {}
+        builtin_visuals = {}
         for key, value in data.items():
             if not isinstance(value, dict):
                 logger.warning(f"Skipping invalid state entry '{key}': not a dict")
                 continue
             try:
                 state = self._from_dict(key, value)
-                states[key] = state
+                if value.get("_builtin_visual") is True:
+                    builtin_visuals[key] = state.visual
+                else:
+                    states[key] = state
             except (KeyError, ValueError, TypeError) as e:
                 logger.warning(f"Failed to parse state '{key}': {e}")
                 continue
 
+        self._builtin_visuals = builtin_visuals
         logger.info(f"Loaded {len(states)} custom states")
         return states
 
     def save_all(self, states: dict[str, State], protected_keys: set[str]) -> None:
         """
-        Save custom states to JSON.
+        Save custom states and built-in visual overrides in one atomic write.
 
         Args:
             states: All states
-            protected_keys: Keys to exclude from save (built-in states)
+            protected_keys: Built-in states (save only non-default visual fields)
 
         Raises:
             ConfigSaveError: Failed to save config file
         """
-        # Only save custom states
         custom_states = {
             key: self._to_dict(state) for key, state in states.items() if key not in protected_keys
         }
+        # Preserve preferences for dynamic built-ins not registered yet.
+        builtin_visuals = {
+            key: visual for key, visual in self._builtin_visuals.items() if key not in states
+        }
+        defaults = asdict(VisualConfig())
+        for key in protected_keys:
+            if key in states and states[key].visual != VisualConfig():
+                builtin_visuals[key] = states[key].visual
+        for key, visual in builtin_visuals.items():
+            overrides = {k: v for k, v in asdict(visual).items() if v != defaults[k]}
+            custom_states[key] = {"_builtin_visual": True, **overrides}
 
         try:
             if custom_states:
                 self.config_path.parent.mkdir(parents=True, exist_ok=True)
                 content = json.dumps(custom_states, indent=2, ensure_ascii=False)
-                self.config_path.write_text(content, encoding="utf-8")
-                logger.info(f"Saved {len(custom_states)} custom states to {self.config_path}")
+                write_text_atomically(self.config_path, content)
+                logger.info(f"Saved {len(custom_states)} state settings to {self.config_path}")
             else:
-                # No custom states, remove file
+                # No custom states or visual overrides, remove file.
                 if self.config_path.exists():
                     self.config_path.unlink()
                     logger.info(f"Removed empty state config {self.config_path}")
         except OSError as e:
             logger.error(f"Failed to save states to {self.config_path}: {e}")
             raise ConfigSaveError(str(self.config_path), str(e))
+        self._builtin_visuals = builtin_visuals
 
     def _to_dict(self, state: State) -> dict[str, Any]:
         """Convert State to JSON-serializable dict."""
@@ -602,7 +745,7 @@ class MoveStateRepository:
             if data:
                 self.config_path.parent.mkdir(parents=True, exist_ok=True)
                 content = json.dumps(data, indent=2, ensure_ascii=False)
-                self.config_path.write_text(content, encoding="utf-8")
+                write_text_atomically(self.config_path, content)
             else:
                 if self.config_path.exists():
                     self.config_path.unlink()
@@ -677,7 +820,7 @@ class TransitionRepository:
             if data:
                 self.config_path.parent.mkdir(parents=True, exist_ok=True)
                 content = json.dumps(data, indent=2, ensure_ascii=False)
-                self.config_path.write_text(content, encoding="utf-8")
+                write_text_atomically(self.config_path, content)
             else:
                 if self.config_path.exists():
                     self.config_path.unlink()

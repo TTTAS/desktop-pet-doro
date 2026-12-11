@@ -5,6 +5,8 @@ from uuid import uuid4
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
+from ..components.gif_player import GifPlayer
+
 
 class FootPreview(QtWidgets.QWidget):
     ratio_changed = QtCore.Signal(float)
@@ -54,6 +56,7 @@ class CompanionDialog(QtWidgets.QDialog):
         self._config, self._states, self._window = config, states, window
         self._pending_gif = None
         self._movie = None
+        self._gif_player = GifPlayer()
         self._gif_key = window.current_gif_key()
         self._anchor_changed = False
         self._anchor_reset = False
@@ -184,9 +187,8 @@ class CompanionDialog(QtWidgets.QDialog):
         if not path:
             self.preview.setText("這個姿勢尚未設定 GIF")
             return False
-        movie = QtGui.QMovie(str(path))
-        if not movie.isValid():
-            movie.deleteLater()
+        movie = self._gif_player.load(path)
+        if movie is None:
             self.preview.setText("無法讀取這個 GIF")
             return False
         movie.jumpToFrame(0)
@@ -212,7 +214,7 @@ class CompanionDialog(QtWidgets.QDialog):
     def accept(self):
         key = self.rest_state.currentData() or "idle"
         if self._pending_gif:
-            self.cleanup()  # Release the preview file handle before copying on Windows.
+            self.cleanup()  # Discard the preview before publishing imported artwork.
             key = "rest_" + uuid4().hex[:8]
             if not self._states.add_state(key, "休息 · " + self._pending_gif.stem):
                 QtWidgets.QMessageBox.warning(self, "匯入失敗", "無法建立休息姿勢，請稍後再試。")
@@ -250,8 +252,5 @@ class CompanionDialog(QtWidgets.QDialog):
 
     def cleanup(self):
         self.preview.clear()
-        if self._movie is not None:
-            self._movie.stop()
-            self._movie.setFileName("")
-            self._movie.deleteLater()
-            self._movie = None
+        self._gif_player.clear()
+        self._movie = None

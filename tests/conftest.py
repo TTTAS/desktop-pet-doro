@@ -62,6 +62,7 @@ def mock_state_repo() -> Mock:
     """Create a mock StateRepository."""
     repo = Mock(spec=StateRepository)
     repo.load_all.return_value = {}
+    repo.get_builtin_visuals.return_value = {}
     repo.save_all.return_value = True
     return repo
 

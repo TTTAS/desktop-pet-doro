@@ -9,11 +9,13 @@ from __future__ import annotations
 
 import random
 from collections.abc import Callable
+from contextlib import ExitStack
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from ...utils.logger import get_logger
 from ..exceptions import ConfigSaveError, GifNotFoundError, GifStorageError
+from .cleanup_journal import GifCleanupJournal
 from .models import (
     MoveState,
     MoveStateCollection,
@@ -65,6 +67,7 @@ class StateService:
         *,
         transition_gif_repo: GifRepository,
         movement_repo: MovementRepository | None = None,
+        cleanup_journal: GifCleanupJournal | None = None,
     ):
         # Private - encapsulated repositories
         self._state_repo = state_repo
@@ -73,6 +76,10 @@ class StateService:
         # States already removed whose GIF files were still open (Windows
         # WinError 32, e.g. a preview was playing them). Retried later.
         self._pending_gif_deletions: set[str] = set()
+        self._pending_transition_gif_deletions: set[str] = set()
+        self._cleanup_journal = cleanup_journal or GifCleanupJournal(
+            state_list_path.with_name("pending_gif_deletions.json")
+        )
         self._transition_gif_repo = transition_gif_repo
         self._transition_repo = transition_repo
         self._movement_repo = movement_repo
@@ -329,20 +336,22 @@ class StateService:
 
     def get_transition_gif_path(self, transition_key: str) -> Path | None:
         """Pick a random transition GIF (subfolder first, single file fallback)."""
-        return self._transition_gif_repo.pick_random_gif(transition_key)
+        return self._transition_gif_repo.pick_random_gif(normalize_state_key(transition_key))
 
     def list_transition_gif_paths(self, transition_key: str) -> list[Path]:
         """List all GIF paths for a transition."""
-        return self._transition_gif_repo.list_gifs(transition_key)
+        return self._transition_gif_repo.list_gifs(normalize_state_key(transition_key))
 
     def add_transition_gif(self, transition_key: str, gif_path: Path) -> bool:
-        """Add a GIF to a transition's multi-GIF collection."""
+        """Add a GIF; raise GifStorageError if old pending artwork cannot be cleared."""
+        transition_key = normalize_state_key(transition_key)
+        self._prepare_transition_recreation(transition_key)
         resource_id = self._add_gif(self._transition_gif_repo, gif_path, transition_key)
         return resource_id is not None
 
     def remove_transition_gif(self, transition_key: str, filename: str) -> bool:
         """Remove a specific GIF from a transition's collection."""
-        return self._transition_gif_repo.remove_gif(transition_key, filename)
+        return self._transition_gif_repo.remove_gif(normalize_state_key(transition_key), filename)
 
     # ═══════════════════════════════════════════════════════════
     # Public API - Action State Registration (Phase 1c)
@@ -370,6 +379,9 @@ class StateService:
         existing = self._states.get(key)
         if existing is None:
             new_state = State(key=key, label=label, name_tag="doro", gif_id=gif_id)
+            visual = self._state_repo.get_builtin_visuals().get(key)
+            if visual is not None:
+                new_state = new_state.with_changes(visual=visual)
             self._states.add(new_state)
         elif gif_id is not None and existing.gif_id != gif_id:
             self._states.add(existing.with_changes(gif_id=gif_id))
@@ -386,7 +398,7 @@ class StateService:
         Update any fields of a state.
 
         Returns:
-            True if successful, False if state not found
+            True if saved, False if state not found or saving failed
         """
         state = self._states.get(key)
         if not state:
@@ -394,7 +406,9 @@ class StateService:
 
         updated = state.with_changes(**changes)
         self._states.add(updated)
-        self._save_states()
+        if not self._save_states():
+            self._states.add(state)
+            return False
         self._emit_states_modified()
         return True
 
@@ -403,17 +417,13 @@ class StateService:
         Update visual configuration for a state.
 
         Returns:
-            True if successful, False if state not found
+            True if saved, False if state not found or saving failed
         """
         state = self._states.get(key)
         if not state:
             return False
 
-        updated = state.with_visual(**visual_changes)
-        self._states.add(updated)
-        self._save_states()
-        self._emit_states_modified()
-        return True
+        return self.update_state(key, visual=state.visual.with_changes(**visual_changes))
 
     def save_states(self) -> bool:
         """Save all states to persistent storage."""
@@ -481,8 +491,19 @@ class StateService:
         # Ensure movement states from movements.json exist
         self._ensure_movement_states()
 
+        # Apply preferences only after built-ins have their runtime identity.
+        for key, visual in self._state_repo.get_builtin_visuals().items():
+            state = self._states.get(key)
+            if state is not None and self._states.is_protected(key):
+                self._states.add(state.with_changes(visual=visual))
+
         # Write initial state list
         self.write_state_list()
+
+        # Resolve interrupted deletions only after all live identities are loaded.
+        self._pending_gif_deletions.update(self._cleanup_journal.entries("state"))
+        self._pending_transition_gif_deletions.update(self._cleanup_journal.entries("transition"))
+        self.retry_pending_gif_deletions()
 
     def _ensure_movement_states(self) -> None:
         """Ensure movement states from movements.json exist.
@@ -716,6 +737,8 @@ class StateService:
         # GIFs left behind by an earlier state of the same name belong to no
         # state; clear them so they don't reappear in the new one.
         self._delete_state_gifs(normalize_state_key(key))
+        if normalize_state_key(key) in self._pending_gif_deletions:
+            raise GifStorageError(f"狀態「{key}」的舊素材或清理紀錄尚未清理完成，請稍後重試。")
 
         # Check if movement-only
         if self._move_states.is_movement_only(key):
@@ -742,11 +765,12 @@ class StateService:
             new_state = State(key=key, label=label)
             logger.info(f"Added state '{key}'")
 
+        # Publish only after persistence succeeds, so a failed create can be retried.
+        new_state = new_state.with_changes(key=normalize_state_key(key))
+        candidate_states = self._states.items()
+        candidate_states[new_state.key] = new_state
+        self._state_repo.save_all(candidate_states, set(self._states.protected_keys()))
         self._states.add(new_state)
-        self._state_repo.save_all(
-            self._states.items(),
-            set(self._states.protected_keys()),
-        )
         self.write_state_list()
 
         if self.on_states_modified:
@@ -760,13 +784,26 @@ class StateService:
 
         Returns:
             True if removed, False if protected or not found
+
+        Raises:
+            ConfigSaveError: Removal could not be saved; the state is retained.
         """
         key = normalize_state_key(key)
         if self._states.get(key) is None or self._states.is_protected(key):
             logger.warning(f"Cannot remove state '{key}': protected or not found")
             return False
 
-        # Doro's own window keeps the current state's GIF open; switch away first.
+        # Commit the candidate before changing the live state or its assets.
+        candidate_states = self._states.items()
+        del candidate_states[key]
+        self._cleanup_journal.add("state", key)
+        try:
+            self._state_repo.save_all(candidate_states, set(self._states.protected_keys()))
+        except Exception:
+            self._finish_gif_cleanup("state", key, self._pending_gif_deletions)
+            raise
+
+        # Switch away from the removed state before cleaning up its assets.
         if self.get_current_state_key() == key:
             fallback = next(
                 (
@@ -782,12 +819,6 @@ class StateService:
         self._states.remove(key)
         logger.info(f"Removed state '{key}'")
 
-        # Persist before touching files: a locked file must not leave the state
-        # removed in memory but still saved in the config (it came back on restart).
-        self._state_repo.save_all(
-            self._states.items(),
-            set(self._states.protected_keys()),
-        )
         self.write_state_list()
 
         self._delete_state_gifs(key)
@@ -802,22 +833,64 @@ class StateService:
         """Removed states whose GIF files could not be deleted yet (file in use)."""
         return frozenset(self._pending_gif_deletions)
 
+    @property
+    def pending_transition_gif_deletions(self) -> frozenset[str]:
+        """Removed transitions whose artwork or durable cleanup record needs cleanup."""
+        return frozenset(self._pending_transition_gif_deletions)
+
     def retry_pending_gif_deletions(self) -> None:
-        """Try again to delete GIFs of removed states; call once previews are released."""
+        """Retry removed state/transition artwork once previews are released."""
         for key in sorted(self._pending_gif_deletions):
             if self._states.get(key) is None:
                 self._delete_state_gifs(key)
             else:
-                self._pending_gif_deletions.discard(key)  # re-created: its files are live
+                self._finish_gif_cleanup("state", key, self._pending_gif_deletions)
+        for key in sorted(self._pending_transition_gif_deletions):
+            if self.get_transition(key) is None:
+                self._delete_transition_gifs(key)
+            else:
+                self._finish_gif_cleanup("transition", key, self._pending_transition_gif_deletions)
+
+    def _finish_gif_cleanup(self, kind: str, key: str, pending: set[str]) -> None:
+        # Do not reuse the identity until a restart can no longer replay its intent.
+        try:
+            self._cleanup_journal.discard(kind, key)
+        except ConfigSaveError as exc:
+            pending.add(key)
+            logger.warning(f"Failed to clear {kind} cleanup record '{key}': {exc}")
+        else:
+            pending.discard(key)
+
+    def _delete_transition_gifs(self, key: str) -> None:
+        try:
+            self._transition_gif_repo.delete_all_gifs(key)
+        except (GifStorageError, OSError) as exc:
+            logger.warning(f"Transition '{key}' artwork cleanup will be retried: {exc}")
+            self._pending_transition_gif_deletions.add(key)
+        else:
+            self._finish_gif_cleanup("transition", key, self._pending_transition_gif_deletions)
+
+    def _prepare_transition_recreation(self, key: str) -> None:
+        # New-action galleries may import before settings are saved. Only clear
+        # known leftovers, never an unregistered gallery's new artwork.
+        if (
+            key in self._pending_transition_gif_deletions
+            or key in self._cleanup_journal.entries("transition")
+        ) and self.get_transition(key) is None:
+            self._delete_transition_gifs(key)
+            if key in self._pending_transition_gif_deletions:
+                raise GifStorageError(
+                    f"轉場「{key}」的舊素材或清理紀錄尚未清理完成；請確認檔案占用與寫入權限後重試。"
+                )
 
     def _delete_state_gifs(self, key: str) -> None:
         try:
             self._gif_repo.delete_all_gifs(key)
-        except GifStorageError as exc:
+        except (GifStorageError, OSError) as exc:
             logger.warning(f"GIFs of removed state '{key}' are still in use; will retry: {exc}")
             self._pending_gif_deletions.add(key)
         else:
-            self._pending_gif_deletions.discard(key)
+            self._finish_gif_cleanup("state", key, self._pending_gif_deletions)
 
     def update_state_visual(self, key: str, **visual_changes: Any) -> State | None:
         """
@@ -825,6 +898,9 @@ class StateService:
 
         Returns:
             Updated state or None if not found
+
+        Raises:
+            ConfigSaveError: Saving failed; the original state is retained.
         """
         state = self._states.get(key)
         if not state:
@@ -832,10 +908,14 @@ class StateService:
 
         updated = state.with_visual(**visual_changes)
         self._states.add(updated)
-        self._state_repo.save_all(
-            self._states.items(),
-            set(self._states.protected_keys()),
-        )
+        try:
+            self._state_repo.save_all(
+                self._states.items(),
+                set(self._states.protected_keys()),
+            )
+        except ConfigSaveError:
+            self._states.add(state)
+            raise
 
         # If this is current state, emit change event
         if self._states.current_key() == normalize_state_key(key) and self.on_state_changed:
@@ -850,27 +930,34 @@ class StateService:
 
     def set_gif(self, state_key: str, gif_path: Path) -> bool:
         """
-        Set GIF for a state.
+        Set a state's single-file GIF, retaining the original until settings save.
 
         Returns:
-            True if successful
+            True if successful, False if the state is missing or file storage fails
+
+        Raises:
+            ConfigSaveError: Settings failed; restore the old binding and artwork.
         """
         state = self._states.get(state_key)
         if not state:
             return False
 
-        resource_id = self._store_gif(gif_path, state_key)
-        if not resource_id:
+        try:
+            with self._gif_repo.stage_gif_replacement(gif_path, state_key) as pending:
+                updated = state.with_changes(gif_id=pending.resource_id)
+                self._states.add(updated)
+                try:
+                    self._state_repo.save_all(
+                        self._states.items(),
+                        set(self._states.protected_keys()),
+                    )
+                except ConfigSaveError:
+                    self._states.add(state)
+                    raise
+                pending.commit()
+        except (GifNotFoundError, GifStorageError) as exc:
+            logger.error(f"Failed to set GIF for '{state_key}': {exc}")
             return False
-
-        updated = state.with_changes(gif_id=resource_id)
-        self._states.add(updated)
-
-        # Save to persistent storage
-        self._state_repo.save_all(
-            self._states.items(),
-            set(self._states.protected_keys()),
-        )
 
         # Emit change if current
         if self._states.current_key() == normalize_state_key(state_key) and self.on_state_changed:
@@ -897,34 +984,52 @@ class StateService:
 
         Returns:
             True if successful
+
+        Raises:
+            ConfigSaveError: Settings could not be saved; the import is rolled back.
         """
         state = self._states.get(state_key)
         if not state:
             return False
 
-        # Preserve legacy movement/bound artwork too, not just {key}.gif.
-        pool_prefix = self._gif_repo.sanitize_filename(state_key) + "/"
-        was_pool = bool(state.gif_id and state.gif_id.replace("\\", "/").startswith(pool_prefix))
-        if not was_pool and not self._gif_repo.list_gifs(state_key):
-            existing = self.get_gif_path(state_key)
-            primary = self._gif_repo.get_state_storage_path(state_key)
-            if (
-                existing
-                and existing.resolve() != primary.resolve()
-                and not self._add_gif(self._gif_repo, existing, state_key)
-            ):
-                return False
-        resource_id = self._add_gif(self._gif_repo, gif_path, state_key)
-        if not resource_id:
-            return False
+        try:
+            with ExitStack() as imports:
+                pending = []
+                # Preserve legacy movement/bound artwork too, not just {key}.gif.
+                pool_prefix = self._gif_repo.sanitize_filename(state_key) + "/"
+                was_pool = bool(
+                    state.gif_id and state.gif_id.replace("\\", "/").startswith(pool_prefix)
+                )
+                if not was_pool and not self._gif_repo.list_gifs(state_key):
+                    existing = self.get_gif_path(state_key)
+                    primary = self._gif_repo.get_state_storage_path(state_key)
+                    if existing and existing.resolve() != primary.resolve():
+                        pending.append(
+                            imports.enter_context(
+                                self._gif_repo.stage_gif_import(existing, state_key)
+                            )
+                        )
+                incoming = imports.enter_context(
+                    self._gif_repo.stage_gif_import(gif_path, state_key)
+                )
+                pending.append(incoming)
 
-        # Always update gif_id — handles both initial set and stale ref after migration
-        updated = state.with_changes(gif_id=resource_id)
-        self._states.add(updated)
-        self._state_repo.save_all(
-            self._states.items(),
-            set(self._states.protected_keys()),
-        )
+                # Keep both imports reversible until the binding has been saved.
+                updated = state.with_changes(gif_id=incoming.resource_id)
+                self._states.add(updated)
+                try:
+                    self._state_repo.save_all(
+                        self._states.items(),
+                        set(self._states.protected_keys()),
+                    )
+                except ConfigSaveError:
+                    self._states.add(state)
+                    raise
+                for item in pending:
+                    item.commit()
+        except (GifNotFoundError, GifStorageError) as exc:
+            logger.error(f"Failed to add GIF for '{state_key}': {exc}")
+            return False
 
         return True
 
@@ -978,32 +1083,32 @@ class StateService:
         distance: float | None = None,
         speed: str = "med",
     ) -> MoveState:
-        """Create or update a movement state."""
+        """Create/update a movement; retain live data if saving raises ConfigSaveError."""
         move_state = MoveState(
-            key=key,
-            state_key=state_key,
+            key=normalize_state_key(key),
+            state_key=normalize_state_key(state_key),
             direction=direction,
             default_distance=distance,
             default_speed=speed,
         )
+        candidate_states = self._move_states.items()
+        candidate_states[move_state.key] = move_state
+        self._move_repo.save_all(candidate_states)
         self._move_states.add(move_state)
-        try:
-            self._move_repo.save_all(self._move_states.items())
-        except ConfigSaveError as e:
-            logger.error(f"Failed to save move states: {e}")
         self.write_state_list()
         stored = self._move_states.get(key)
         return stored if stored is not None else move_state
 
     def remove_move_state(self, key: str) -> bool:
-        """Remove a movement state."""
-        if not self._move_states.remove(key):
+        """Remove a movement state; raise ConfigSaveError without mutation on save failure."""
+        key = normalize_state_key(key)
+        candidate_states = self._move_states.items()
+        if key not in candidate_states:
             return False
 
-        try:
-            self._move_repo.save_all(self._move_states.items())
-        except ConfigSaveError as e:
-            logger.error(f"Failed to save move states: {e}")
+        del candidate_states[key]
+        self._move_repo.save_all(candidate_states)
+        self._move_states.remove(key)
         self.write_state_list()
         return True
 
@@ -1011,35 +1116,39 @@ class StateService:
         self,
         transition: Transition,
     ) -> bool:
-        """Create or update a transition."""
-        self._transition_coordinator.add(transition)
+        """Create/update; raise ConfigSaveError or GifStorageError before publication."""
+        transition = transition.with_changes(
+            key=normalize_state_key(transition.key),
+            from_state=normalize_state_key(transition.from_state),
+            to_state=normalize_state_key(transition.to_state),
+        )
+        self._prepare_transition_recreation(transition.key)
+        candidate_transitions = self._transition_coordinator.get_all_items()
+        candidate_transitions[transition.key] = transition
         if self._transition_repo:
-            try:
-                self._transition_repo.save_all(self._transition_coordinator.get_all_items())
-            except ConfigSaveError as e:
-                logger.error(f"Failed to save transitions: {e}")
-                return False
+            self._transition_repo.save_all(candidate_transitions)
+        self._transition_coordinator.add(transition)
         return True
 
     def remove_transition(self, key: str) -> bool:
-        """Remove a transition state and its GIF files."""
-        if not self._transition_coordinator.remove(key):
+        """Remove a transition and its GIFs; retain both if saving raises ConfigSaveError."""
+        key = normalize_state_key(key)
+        candidate_transitions = self._transition_coordinator.get_all_items()
+        if key not in candidate_transitions:
             return False
 
-        # Persist removal first so the transition stays deleted even if
-        # GIF cleanup fails (e.g. file-locked on Windows).
-        if self._transition_repo:
-            try:
-                self._transition_repo.save_all(self._transition_coordinator.get_all_items())
-            except ConfigSaveError as e:
-                logger.error(f"Failed to save transitions: {e}")
-                return False
-
-        # Clean up GIF files (best-effort)
+        # Keep the live collection and its lookup index intact until saved.
+        del candidate_transitions[key]
+        self._cleanup_journal.add("transition", key)
         try:
-            self._transition_gif_repo.delete_all_gifs(key)
-        except Exception as e:
-            logger.warning(f"Failed to clean up GIF files for transition '{key}': {e}")
+            if self._transition_repo:
+                self._transition_repo.save_all(candidate_transitions)
+        except Exception:
+            self._finish_gif_cleanup("transition", key, self._pending_transition_gif_deletions)
+            raise
+        self._transition_coordinator.remove(key)
+
+        self._delete_transition_gifs(key)
 
         return True
 

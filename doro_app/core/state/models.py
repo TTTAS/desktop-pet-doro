@@ -281,6 +281,8 @@ class MoveStateCollection(BaseCollection[MoveState]):
             default_distance=move_state.default_distance,
             default_speed=move_state.default_speed,
         )
+        # Release the previous pose only when no other movement still uses it.
+        self.remove(key)
         self._items[key] = normalized
         self._movement_only_keys.add(state_key)
 
@@ -359,6 +361,10 @@ class TransitionCollection(BaseCollection[Transition]):
     Extends BaseCollection with:
     - Fast lookup by from_state -> to_state pair
     - Transition matching
+
+    For duplicate endpoint pairs, the last item in collection/config order wins.
+    Editing a key keeps its position; deleting and adding it again moves it last.
+    This keeps live selection consistent with selection after a repository reload.
     """
 
     def __init__(self) -> None:
@@ -377,24 +383,23 @@ class TransitionCollection(BaseCollection[Transition]):
             to_state=to_state,
         )
 
-        # If overwriting an existing key, remove old index first
-        old_transition = self.get(key)
-        if old_transition:
-            old_pair = (old_transition.from_state, old_transition.to_state)
-            self._transition_map.pop(old_pair, None)
-
         self._items[key] = normalized
-        # Update index with new transition
-        self._transition_map[(from_state, to_state)] = key
+        self._rebuild_index()
 
     def remove(self, key: str) -> bool:
         """Remove a transition."""
-        transition = self.get(key)
-        if transition:
-            # Remove from index
-            pair = (transition.from_state, transition.to_state)
-            self._transition_map.pop(pair, None)
-        return super().remove(key)
+        if not super().remove(key):
+            return False
+        self._rebuild_index()
+        return True
+
+    def _rebuild_index(self) -> None:
+        # Derive the index from canonical order, restoring any surviving duplicate
+        # when a winner is removed/moved. Mutations are rare; lookups remain O(1).
+        self._transition_map = {
+            (transition.from_state, transition.to_state): key
+            for key, transition in self._items.items()
+        }
 
     def find_transition(self, from_state: str, to_state: str) -> Transition | None:
         """

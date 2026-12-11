@@ -41,7 +41,7 @@
     "tests": [
       "tests/core/chat"
     ],
-    "purpose": "聊天流程、歷史、設定及模型回覆；頁面回答僅允許角色表現。"
+    "purpose": "聊天流程、歷史、設定及模型回覆；清除歷史會淘汰聊天、網頁與分頁陪伴舊回覆，也阻擋走路後的舊台詞；頁面回答僅允許角色表現。"
   },
   {
     "id": "llm",
@@ -87,7 +87,7 @@
       "tests/core/web",
       "tests/browser"
     ],
-    "purpose": "專屬執行緒讀頁、搜尋查證與經確認的網站操作。"
+    "purpose": "專屬執行緒讀頁、搜尋查證與經確認的網站操作；清除對話可取消排隊工作，執行中查證在搜尋／讀頁／模型整理之間合作取消；回覆帶請求 ID 以排除過期結果。"
   },
   {
     "id": "presence",
@@ -114,7 +114,7 @@
       "tests/core/presence",
       "tests/browser"
     ],
-    "purpose": "只讀分享聚焦分頁；配對、事件去重與過時回覆失效。"
+    "purpose": "只讀分享聚焦分頁；配對、事件去重與過時回覆失效；清除對話丟棄舊反應；設定原子保存，失敗恢復舊設定並顯示連線回復結果。"
   },
   {
     "id": "state",
@@ -130,13 +130,16 @@
     "entries": [
       "doro_app/core/state/service.py",
       "doro_app/core/state/models.py",
-      "doro_app/core/state/transition_coordinator.py"
+      "doro_app/core/state/transition_coordinator.py",
+      "doro_app/core/state/cleanup_journal.py"
     ],
     "tests": [
       "tests/core/state",
-      "tests/integration/test_state_lifecycle.py"
+      "tests/integration/test_state_lifecycle.py",
+      "tests/integration/test_transition_cleanup.py",
+      "tests/integration/test_cleanup_recovery.py"
     ],
-    "purpose": "狀態資料、持久化與轉場；外部切換走 StateService。"
+    "purpose": "狀態資料、持久化與轉場；內建姿勢保存視覺偏好覆寫；姿勢素材匯入與單檔替換在保存綁定失敗時回復；刪除姿勢／移動／轉場先保存候選資料，失敗保留現況供重試；新增／編輯移動與轉場先保存再更新索引；修改移動姿勢釋放不再使用的專用標記；同起訖轉場依設定順序選擇，編輯／刪除維持與重載一致；姿勢／轉場刪除先持久保存清理意圖，重啟依現有設定恢復清理，未完成前阻擋同名重建／轉場匯入；外部切換走 StateService。"
   },
   {
     "id": "movement",
@@ -180,7 +183,7 @@
       "tests/core/action",
       "tests/ui/components/test_pet_click_animation.py"
     ],
-    "purpose": "序列化動作、等待完成與取消；管理桌面點擊及 Doro 被點擊的獨立多張素材池與隨機播放。"
+    "purpose": "序列化動作、等待完成與取消；管理桌面點擊及 Doro 被點擊的獨立多張素材池與隨機播放；新增、刪除及舊式單檔綁定在保存失敗時回復。"
   },
   {
     "id": "reaction",
@@ -292,7 +295,7 @@
     "tests": [
       "tests/ui"
     ],
-    "purpose": "Qt 視窗、GIF、泡泡、選單及 dialogs；常駐輸入列、向上展開的聊天紀錄、陪伴設定與腳底校正。所有動作統一 GIFs／設定／刪除入口，支援多張素材；圖庫共用增刪與錯誤提示，編輯時釋放父層預覽。"
+    "purpose": "Qt 視窗、GIF、泡泡、選單及 dialogs；常駐輸入列、向上展開的聊天紀錄、陪伴設定與腳底校正。GIF 從記憶體快照播放，避免占用素材並保留來源識別。所有動作統一 GIFs／設定／刪除入口，支援多張素材；圖庫共用增刪與錯誤提示，編輯時釋放父層預覽；新增姿勢保留部分成果並重試未完成動畫。 動作刪除失敗顯示原因並恢復卡片。 新增／編輯動作先保存設定再匯入動畫，匯入失敗保留選擇供重試並說明部分已保存。 姿勢／轉場刪除提示待清理素材或紀錄，關閉管理視窗或下次啟動時重試。 新轉場圖庫先暫存選擇，外層確認才匯入；部分失敗只保留未完成動畫供重試。 圖庫移除以縮圖與選取位置識別，區分同名與重複來源並忽略重排前事件；需要素材時，移除與確認均防止空清單，取消仍可退出。"
   },
   {
     "id": "config",
@@ -309,14 +312,17 @@
     "entries": [
       "doro_app/utils/config_manager.py",
       "doro_app/utils/config_schema.py",
+      "doro_app/utils/atomic_file.py",
       "doro_app/utils/paths.py",
       "doro_app/utils/prompts.py"
     ],
     "tests": [
       "tests/test_config_manager.py",
-      "tests/test_config_schema.py"
+      "tests/test_config_schema.py",
+      "tests/core/state/test_atomic_persistence.py",
+      "tests/core/action/test_repository.py"
     ],
-    "purpose": "設定讀寫、schema、資源定位、提示詞載入與共用解析。"
+    "purpose": "設定讀寫、共用原子檔案保存、schema、資源定位、提示詞載入與共用解析。"
   },
   {
     "id": "factory",
@@ -342,6 +348,6 @@
       "tests/gif_factory",
       "tests/ui/dialogs/test_asset_factory_dialog.py"
     ],
-    "purpose": "本機影片／GIF 動圖拆格、AI／顏色去背或保留原透明、統一畫布尺寸或對齊 Doro 規格（裁留白、身高、腳底線）、批次 WebP／APNG／GIF 與單格 PNG 輸出；Qt 背景工作、取消及透過 StateService 匯入姿勢。"
+    "purpose": "本機影片／GIF 動圖拆格、AI／顏色去背或保留原透明、統一畫布尺寸或對齊 Doro 規格（裁留白、身高、腳底線）、批次 WebP／APNG／GIF 與單格 PNG 輸出；Qt 背景工作、取消及透過 StateService 匯入姿勢；新建及既有姿勢匯入保留未完成項目供重試。"
   }
 ]
