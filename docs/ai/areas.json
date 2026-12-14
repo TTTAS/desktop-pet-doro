@@ -189,6 +189,7 @@
     "id": "reaction",
     "name": "反應時間軸",
     "aliases": [
+      "摸頭",
       "反應",
       "時間軸",
       "timeline"
@@ -198,13 +199,15 @@
     ],
     "entries": [
       "doro_app/core/reaction/director.py",
+      "doro_app/core/reaction/petting.py",
       "doro_app/core/reaction/runner.py",
       "doro_app/core/reaction/timeline.py"
     ],
     "tests": [
-      "tests/core/reaction"
+      "tests/core/reaction",
+      "tests/ui/test_hover_petting.py"
     ],
-    "purpose": "組成及播放角色反應時間軸。"
+    "purpose": "組成及播放角色反應時間軸，處理滑鼠摸頭的兩階段姿勢、台詞與冷卻。"
   },
   {
     "id": "idle",
@@ -286,6 +289,7 @@
     ],
     "entries": [
       "doro_app/ui/window.py",
+      "doro_app/ui/events/mouse_event_handler.py",
       "doro_app/ui/components/bubble_controller.py",
       "doro_app/ui/components/context_menu_controller.py",
       "doro_app/ui/helpers/chat_ui_helper.py",

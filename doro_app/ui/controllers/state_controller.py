@@ -52,6 +52,7 @@ class StateController(QtCore.QObject):
         self._view_model = view_model
         self._config_manager = config_manager
         self._current_state_key = ""
+        self.transient_states: set[str] = set()
 
         # Connect to StateService events
         self._state_service.on_state_changed = self._on_state_changed
@@ -75,7 +76,7 @@ class StateController(QtCore.QObject):
         self._apply_visual_config(state)
 
         # Persist to config
-        if self._config_manager:
+        if self._config_manager and event.new_key not in self.transient_states:
             self._config_manager.update_app(current_state=event.new_key)
             self._config_manager.save()
 
