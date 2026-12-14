@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import random
+from collections.abc import Callable
 from pathlib import Path
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from ....core.state import State, StateService
+from ....core.state.repository import REACTION_SLOTS
 from ....utils import paths
+from ....utils.config_manager import ConfigManager
 from ...components.frameless_dialog import FramelessDialog
 from ...components.gif_player import GifPlayer
 
@@ -200,9 +204,19 @@ class _StateCard(QtWidgets.QFrame):
 class StateManagerDialog(FramelessDialog):
     """Dialog for managing states — card grid layout."""
 
-    def __init__(self, service: StateService, parent: QtWidgets.QWidget | None = None):
+    def __init__(
+        self,
+        service: StateService,
+        parent: QtWidgets.QWidget | None = None,
+        *,
+        config: ConfigManager | None = None,
+        open_factory: Callable | None = None,
+    ):
         super().__init__("State Manager", parent)
         self.service = service
+        self._config = config
+        self._open_factory = open_factory
+        self._reaction_player = GifPlayer()
         self.setMinimumWidth(660)
         self.setMinimumHeight(480)
         self._gif_player = GifPlayer()
@@ -212,6 +226,8 @@ class StateManagerDialog(FramelessDialog):
 
     def _setup_ui(self):
         layout = self.content_layout
+        self._tabs = QtWidgets.QTabWidget()
+        layout.addWidget(self._tabs, 1)
 
         # Scroll area
         scroll = QtWidgets.QScrollArea()
@@ -225,7 +241,8 @@ class StateManagerDialog(FramelessDialog):
         self._grid_layout.setSpacing(14)
         self._grid_layout.setContentsMargins(4, 4, 4, 4)
         scroll.setWidget(self._grid_container)
-        layout.addWidget(scroll, 1)
+        self._tabs.addTab(scroll, "姿勢")
+        self._tabs.addTab(self._reaction_page(), "互動反應")
 
         # Bottom buttons
         button_row = QtWidgets.QHBoxLayout()
@@ -234,12 +251,121 @@ class StateManagerDialog(FramelessDialog):
         add_btn = QtWidgets.QPushButton("Add State")
         add_btn.clicked.connect(self._on_add)
         button_row.addWidget(add_btn)
+        self._tabs.currentChanged.connect(lambda index: add_btn.setVisible(index == 0))
+        self._tabs.currentChanged.connect(self._refresh_reaction)
 
         close_btn = QtWidgets.QPushButton("Close")
         close_btn.clicked.connect(self.accept)
         button_row.addWidget(close_btn)
 
         layout.addLayout(button_row)
+
+    def _reaction_page(self) -> QtWidgets.QWidget:
+        page = QtWidgets.QWidget()
+        layout = QtWidgets.QHBoxLayout(page)
+        self._slots = QtWidgets.QListWidget()
+        for name, (label, _) in REACTION_SLOTS.items():
+            item = QtWidgets.QListWidgetItem(label, self._slots)
+            item.setData(QtCore.Qt.ItemDataRole.UserRole, name)
+            item.setToolTip(name)
+        self._slots.setCurrentRow(0)
+        self._slots.currentRowChanged.connect(self._refresh_reaction)
+        layout.addWidget(self._slots, 1)
+
+        detail = QtWidgets.QVBoxLayout()
+        layout.addLayout(detail, 2)
+        self._preview = QtWidgets.QLabel()
+        self._preview.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
+        self._preview.setMinimumHeight(128)
+        detail.addWidget(self._preview)
+        self._line = QtWidgets.QLabel()
+        self._line.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+        self._line.setAlignment(QtCore.Qt.AlignmentFlag.AlignCenter)
+        self._line.setWordWrap(True)
+        detail.addWidget(self._line)
+        self._files = QtWidgets.QListWidget()
+        detail.addWidget(self._files)
+        detail.addWidget(QtWidgets.QLabel("匯入 APNG 時會另存為無損動畫 WebP。"))
+
+        buttons = QtWidgets.QHBoxLayout()
+        detail.addLayout(buttons)
+        for text, action in (
+            ("管理動畫", self._edit_reaction),
+            ("素材工廠", self._import_reaction),
+            ("編輯台詞", self._edit_lines),
+            ("隨機預覽", self._refresh_reaction),
+        ):
+            if action == self._import_reaction and self._open_factory is None:
+                continue
+            button = QtWidgets.QPushButton(text)
+            button.clicked.connect(action)
+            buttons.addWidget(button)
+        return page
+
+    def _selected_slot(self) -> str:
+        return self._slots.currentItem().data(QtCore.Qt.ItemDataRole.UserRole)
+
+    def _refresh_reaction(self):
+        self._preview.clear()
+        self._reaction_player.clear()
+        if self._tabs.currentIndex() != 1:
+            return
+        slot = self._selected_slot()
+        key = self.service.reaction_key(slot)
+        self._files.clear()
+        assets = self.service.list_gif_paths(key)
+        if assets:
+            self._files.addItems([path.name for path in assets])
+        else:
+            chain = REACTION_SLOTS[slot][1]
+            labels = {"click_action": "點擊", "idle": "待機"}
+            labels.update({name: label for name, (label, _) in REACTION_SLOTS.items()})
+            self._files.addItem("未設定動畫，依序使用 " + " → ".join(labels[k] for k in chain))
+
+        path = self.service.get_gif_path(key)
+        if path:
+            size = QtGui.QImageReader(str(path)).size()
+            scaled = size.scaled(128, 128, QtCore.Qt.AspectRatioMode.KeepAspectRatio)
+            movie = self._reaction_player.load(path, size=scaled)
+            if movie:
+                self._preview.setMovie(movie)
+            else:
+                self._preview.setText("無法播放 " + path.name)
+        else:
+            self._preview.setText("尚無可播放的動畫")
+        if self._config is None:
+            self._config = ConfigManager()
+        lines = self._config.reaction_lines(slot)
+        self._line.setText(random.choice(lines) if lines else "尚未設定台詞")
+
+    def _edit_reaction(self):
+        self._on_edit_gif(self.service.reaction_key(self._selected_slot()))
+        self._refresh_reaction()
+
+    def _import_reaction(self):
+        if self._open_factory:
+            self._open_factory(reaction_key=self.service.reaction_key(self._selected_slot()))
+            self._populate()
+            self._refresh_reaction()
+
+    def _edit_lines(self):
+        slot = self._selected_slot()
+        text, accepted = QtWidgets.QInputDialog.getMultiLineText(
+            self,
+            REACTION_SLOTS[slot][0],
+            "每行一句，留空可清除台詞",
+            "\n".join(self._config.reaction_lines(slot)),
+        )
+        if accepted:
+            if not self._config.save_reaction_lines(slot, text):
+                QtWidgets.QMessageBox.warning(
+                    self, "儲存失敗", "無法儲存台詞，請確認設定檔可寫入。"
+                )
+            self._refresh_reaction()
+
+    def done(self, result: int) -> None:
+        self._reaction_player.clear()
+        super().done(result)
 
     def _populate(self):
         # Clear old cards
@@ -382,9 +508,15 @@ class StateManagerDialog(FramelessDialog):
         super().closeEvent(event)
 
 
-def show_state_manager(service: StateService, parent: QtWidgets.QWidget | None = None):
+def show_state_manager(
+    service: StateService,
+    parent: QtWidgets.QWidget | None = None,
+    *,
+    config: ConfigManager | None = None,
+    open_factory: Callable | None = None,
+):
     """Show state manager dialog."""
-    dialog = StateManagerDialog(service, parent)
+    dialog = StateManagerDialog(service, parent, config=config, open_factory=open_factory)
     try:
         dialog.exec()
     finally:

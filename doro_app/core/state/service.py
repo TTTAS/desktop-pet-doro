@@ -26,6 +26,7 @@ from .models import (
     normalize_state_key,
 )
 from .repository import (
+    REACTION_SLOTS,
     GifRepository,
     MoveStateRepository,
     StateListWriter,
@@ -91,6 +92,8 @@ class StateService:
 
         # Private - encapsulated collections
         self._states = StateCollection()
+        self._reaction_keys: dict[str, str] = {}
+        self._reaction_fallbacks: dict[str, tuple[str, ...]] = {}
         self._move_states = MoveStateCollection()
 
         # Last intended state key. Equals the committed key unless a
@@ -134,6 +137,14 @@ class StateService:
     # ═══════════════════════════════════════════════════════════
 
     def get_gif_path(self, state_key: str) -> Path | None:
+        """Resolve artwork for playback without changing the requested state."""
+        for candidate in (state_key, *self._reaction_fallbacks.get(state_key, ())):
+            path = self._own_gif_path(candidate)
+            if path:
+                return path
+        return None
+
+    def _own_gif_path(self, state_key: str) -> Path | None:
         """
         Get a sprite path for a state.
 
@@ -504,6 +515,30 @@ class StateService:
         self._pending_gif_deletions.update(self._cleanup_journal.entries("state"))
         self._pending_transition_gif_deletions.update(self._cleanup_journal.entries("transition"))
         self.retry_pending_gif_deletions()
+        self._register_reactions()
+
+    def _register_reactions(self) -> None:
+        for slot, (label, _) in REACTION_SLOTS.items():
+            if slot in self._reaction_keys:
+                continue
+            # A user may already have a pose called "sleep". Never hide it
+            # or drop its JSON binding on the next protected-state save.
+            key = slot
+            alternate = f"interaction_{slot}"
+            if self._gif_repo.list_gifs(alternate) and not self.has_state(alternate):
+                key = alternate
+            while self.has_state(key) or key in self._pending_gif_deletions:
+                key = f"interaction_{key}"
+            self.ensure_action_state(key, label)
+            self._reaction_keys[slot] = key
+        for slot, (_, chain) in REACTION_SLOTS.items():
+            self._reaction_fallbacks[self._reaction_keys[slot]] = tuple(
+                self._reaction_keys.get(name, name) for name in chain
+            )
+
+    def reaction_key(self, slot: str) -> str:
+        """Playback and gallery key for a named interaction."""
+        return self._reaction_keys[slot]
 
     def _ensure_movement_states(self) -> None:
         """Ensure movement states from movements.json exist.
@@ -993,6 +1028,10 @@ class StateService:
             return False
 
         try:
+            if state.key in self._reaction_fallbacks:
+                # Protected slots persist through their own folders, not JSON bindings.
+                self._gif_repo.add_reaction_gif(gif_path, state.key)
+                return True
             with ExitStack() as imports:
                 pending = []
                 # Preserve legacy movement/bound artwork too, not just {key}.gif.
@@ -1040,7 +1079,11 @@ class StateService:
         Returns:
             List of absolute paths (empty if no subfolder)
         """
-        return self._gif_repo.list_gifs(state_key)
+        pool = self._gif_repo.list_gifs(state_key)
+        if not pool and state_key in self._reaction_fallbacks:
+            primary = self._gif_repo.get_state_storage_path(state_key)
+            return [primary] if primary.is_file() else []
+        return pool
 
     def remove_gif(self, state_key: str, filename: str) -> bool:
         """
@@ -1053,7 +1096,7 @@ class StateService:
             return self._gif_repo.remove_gif(state_key, filename)
         # Galleries also display older single-file and movement artwork.
         # Resolve the actual registered asset, never an arbitrary input path.
-        existing = self.get_gif_path(state_key)
+        existing = self._own_gif_path(state_key)
         if existing is None or existing.name != filename:
             return False
         try:
@@ -1181,7 +1224,10 @@ class StateService:
         # Collect GIF path and count information
         gif_paths: dict[str, Path | None] = {}
         gif_counts: dict[str, int] = {}
-        for key, state in self._states.items().items():
+        states = self._states.items()
+        for key in self._reaction_keys.values():
+            states.pop(key, None)
+        for key, state in states.items():
             # Check multi-GIF subfolder first
             multi_gifs = self._gif_repo.list_gifs(key)
             if multi_gifs:
@@ -1208,7 +1254,7 @@ class StateService:
                 gif_counts[key] = 0
 
         return self._state_list_writer.write(
-            self._states.items(),
+            states,
             self._move_states.items(),
             gif_paths,
             set(self._move_states.movement_only_keys()),

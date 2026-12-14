@@ -100,6 +100,7 @@ class DoroApp:
             parent_window=self.window,
             state_service=self._state_service,
             action_service=self._action_service,
+            config_manager=self._config_manager,
         )
         # ─── A11y tree reader (Phase 1d) ─────────────────────────
         # Tree feeds the chat prompt and also lets the click warning overlay

@@ -11,6 +11,7 @@ from ...utils.logger import get_logger
 
 if TYPE_CHECKING:
     from ...core.action import ActionService
+    from ...utils.config_manager import ConfigManager
 
 logger = get_logger(__name__)
 
@@ -31,6 +32,7 @@ class DialogManager:
         parent_window: QtWidgets.QWidget,
         state_service: StateService,
         action_service: ActionService | None = None,
+        config_manager: ConfigManager | None = None,
     ):
         """
         Initialize DialogManager.
@@ -45,14 +47,20 @@ class DialogManager:
         self._parent = parent_window
         self._state_service = state_service
         self._action_service = action_service
+        self._config_manager = config_manager
 
     def show_state_manager(self) -> None:
         """Show the state manager dialog."""
         from ..dialogs.state import show_state_manager
 
-        show_state_manager(self._state_service, parent=self._parent)
+        show_state_manager(
+            self._state_service,
+            parent=self._parent,
+            config=self._config_manager,
+            open_factory=self.show_asset_factory,
+        )
 
-    def show_asset_factory(self) -> None:
+    def show_asset_factory(self, *, reaction_key: str | None = None) -> None:
         """Load optional media dependencies only when the factory is opened."""
         try:
             from ..dialogs.asset_factory_dialog import AssetFactoryDialog
@@ -67,6 +75,8 @@ class DialogManager:
             return
         dialog = AssetFactoryDialog(self._state_service, self._parent)
         try:
+            if reaction_key is not None:
+                dialog.target.setCurrentIndex(dialog.target.findData(reaction_key))
             dialog.exec()
         finally:
             dialog.shutdown()
