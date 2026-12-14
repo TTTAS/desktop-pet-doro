@@ -617,6 +617,31 @@ class ConfigManager:
 
         logger.info("Configuration saved successfully")
 
+    def reaction_lines(self, slot: str) -> list[str]:
+        """Read this interaction's independent pool, including after a restart."""
+        value = self._settings.value(f"reactions/{slot}", "[]")
+        try:
+            lines = json.loads(value)
+        except (TypeError, ValueError):
+            return []
+        return [line for line in lines if isinstance(line, str)] if isinstance(lines, list) else []
+
+    def save_reaction_lines(self, slot: str, text: str) -> bool:
+        from PySide6 import QtCore
+
+        key = f"reactions/{slot}"
+        previous = self._settings.value(key)
+        lines = [line.strip() for line in text.splitlines() if line.strip()]
+        self._settings.setValue(key, json.dumps(lines, ensure_ascii=False))
+        self._settings.sync()
+        if self._settings.status() == QtCore.QSettings.Status.NoError:
+            return True
+        if previous is None:
+            self._settings.remove(key)
+        else:
+            self._settings.setValue(key, previous)
+        return False
+
     def reset_to_defaults(self) -> None:
         """
         Reset all configuration to default values.

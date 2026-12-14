@@ -26,6 +26,7 @@ from ...core.gif_factory.pipeline import (
     process_video,
 )
 from ...core.gif_factory.preview import composite_on_checker, fit_within, overlay_doro_reference
+from ...core.state.repository import REACTION_SLOTS
 from ...utils.paths import STATE_DIR
 from ..components.frameless_dialog import FramelessDialog
 
@@ -268,8 +269,13 @@ class AssetFactoryDialog(FramelessDialog):
         for key in self.service.visible_state_keys():
             state = self.service.get_state(key)
             self.target.addItem(state.label or key, key)
+        self._reaction_targets = {}
+        for slot, (label, _) in REACTION_SLOTS.items():
+            key = self.service.reaction_key(slot)
+            self._reaction_targets[key] = label
+            self.target.addItem(f"互動反應 · {label}", key)
         imports.addWidget(self.target)
-        import_button = QtWidgets.QPushButton("將選取動畫匯入姿勢")
+        import_button = QtWidgets.QPushButton("匯入選取的動畫")
         import_button.clicked.connect(self._import_selected)
         imports.addWidget(import_button)
         layout.addWidget(self.import_controls)
@@ -629,12 +635,14 @@ class AssetFactoryDialog(FramelessDialog):
                         )
                     self.status.setText(message)
             return
+        reaction = self._reaction_targets.get(key)
+        target = f"互動反應「{reaction}」" if reaction else f"姿勢 {key}"
         failed = []
         for item, path in zip(items, paths):
             reason = None
             try:
                 if not self.service.add_gif(key, path):
-                    reason = "無法匯入，請確認檔案與目標姿勢仍可使用"
+                    reason = "無法匯入，請確認檔案與目標仍可使用"
             except DoroError as exc:
                 reason = exc.user_message
             except OSError:
@@ -648,13 +656,14 @@ class AssetFactoryDialog(FramelessDialog):
                 # Leave only unsuccessful animations selected for the next retry.
                 # The output stays available for explicit import into another pose.
                 item.setSelected(False)
-                item.setToolTip(f"已匯入姿勢 {key}")
+                item.setToolTip(f"已匯入{target}")
         if failed:
             self.status.setText(
-                f"已匯入 {len(paths) - len(failed)}/{len(paths)} 個動畫至姿勢 {key}。\n"
+                f"已匯入 {len(paths) - len(failed)}/{len(paths)} 個動畫至{target}。\n"
                 + "部分匯入失敗：\n"
                 + "\n".join(failed)
                 + "\n已保留失敗動畫的選取；請確認檔案、儲存空間與寫入權限後重試。"
             )
         else:
-            self.status.setText(f"已新增 {len(paths)} 個動畫至姿勢 {key}，可從 States 選單切換。")
+            hint = "可在「互動反應」預覽。" if reaction else "可從 States 選單切換。"
+            self.status.setText(f"已新增 {len(paths)} 個動畫至{target}，{hint}")

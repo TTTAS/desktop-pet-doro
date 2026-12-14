@@ -28,6 +28,28 @@ logger = get_logger(__name__)
 # Supported animated image formats — ordered by priority for _primary_path lookups.
 ANIMATED_EXTENSIONS = (".gif", ".apng", ".webp")
 
+# Display label and ordered artwork fallbacks. Never treat a borrowed
+# animation as part of the editable pool.
+REACTION_SLOTS = {
+    "look_left": ("向左看", ("idle",)),
+    "look_right": ("向右看", ("idle",)),
+    "cursor_curious": ("好奇地看游標", ("idle",)),
+    "cursor_pounce": ("撲向游標", ("cursor_curious", "idle")),
+    "cursor_dizzy": ("看得頭暈", ("cursor_curious", "idle")),
+    "cursor_scared": ("被游標嚇到", ("idle",)),
+    "sleep": ("睡著", ("idle",)),
+    "wake_up": ("睡醒", ("idle",)),
+    "petted": ("被摸頭", ("click_action", "idle")),
+    "petted_happy": ("摸得很開心", ("petted", "click_action", "idle")),
+    "click_head": ("點頭部", ("click_action", "idle")),
+    "click_body": ("點身體", ("click_action", "idle")),
+    "click_feet": ("點腳", ("click_action", "idle")),
+    "annoyed": ("被戳到生氣", ("click_action", "idle")),
+    "thrown": ("被拋出去", ("idle",)),
+    "landed": ("落地", ("idle",)),
+    "double_click": ("連點兩下", ("click_action", "idle")),
+}
+
 
 def _is_animated_file(path: Path) -> bool:
     """Check if a path has a supported animated image extension."""
@@ -283,6 +305,39 @@ class GifRepository:
         # Fallback: single file
         primary = self._primary_path(state_key)
         return primary if primary.is_file() else None
+
+    def add_reaction_gif(self, source: Path, key: str) -> str:
+        """Keep the source intact. Qt's PNG reader can expose only the first frame."""
+        if source.suffix.lower() not in ANIMATED_EXTENSIONS:
+            raise GifStorageError("請選擇 GIF、APNG 或 WebP 動畫")
+        if source.suffix.lower() != ".apng":
+            return self.add_gif(source, key)
+
+        from PIL import Image, ImageSequence
+
+        try:
+            with Image.open(source) as image, tempfile.TemporaryDirectory() as folder:
+                frames = []
+                durations = []
+                for index, frame in enumerate(ImageSequence.Iterator(image)):
+                    if index == 0 and image.info.get("default_image"):
+                        continue  # APNG poster, not part of the animation
+                    frames.append(frame.convert("RGBA"))
+                    durations.append(max(1, round(frame.info.get("duration", 100))))
+                if not frames:
+                    raise GifStorageError("APNG 沒有可播放的影格")
+                output = Path(folder) / "reaction.webp"
+                frames[0].save(
+                    output,
+                    save_all=True,
+                    append_images=frames[1:],
+                    lossless=True,
+                    duration=durations,
+                    loop=image.info.get("loop", 0),
+                )
+                return self.add_gif(output, key)
+        except (OSError, ValueError, SyntaxError) as exc:
+            raise GifStorageError(f"無法匯入 APNG：{exc}") from exc
 
     def add_gif(self, source_path: Path, state_key: str) -> str:
         """
