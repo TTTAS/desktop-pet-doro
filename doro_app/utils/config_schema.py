@@ -136,6 +136,7 @@ class UIConfig:
     companion_effects: bool = True
     companion_pose_keys: list[str] = field(default_factory=lambda: ["happy"])
     sprite_foot_overrides: dict[str, float] = field(default_factory=dict)
+    cursor_attention: bool = True
 
     def __post_init__(self):
         """Validate configuration values."""
@@ -171,6 +172,8 @@ class UIConfig:
             raise ValueError("companion_interval_seconds must be an integer from 1 to 3600")
         if not isinstance(self.companion_effects, bool):
             raise ValueError("companion_effects must be bool")
+        if not isinstance(self.cursor_attention, bool):
+            raise ValueError("cursor_attention must be bool")
         if not isinstance(self.companion_pose_keys, list) or any(
             not isinstance(key, str) or not key.strip() for key in self.companion_pose_keys
         ):
