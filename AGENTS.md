@@ -27,6 +27,7 @@ PySide6 桌面寵物，Python >=3.10；含聊天、角色動作、指令上網�
 
 ## 驗證與維護
 
+- 在專案根目錄檢查整個 repo 的格式與程式碼：`black --check .`、`ruff check .`。
 - 單元測試：`python -m pytest tests/相關路徑 -o addopts= -q`。
 - 完整測試：`python -m pytest tests --ignore=tests/manual -o addopts= -q`；無畫面環境設 `QT_QPA_PLATFORM=offscreen`。
 - 瀏覽器測試：安裝 `.[test,web]` 和 Chromium，設 `DORO_BROWSER_TESTS=1`，跑 `tests/browser`；只用隔離設定檔與假資料。

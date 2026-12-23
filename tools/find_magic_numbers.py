@@ -1,34 +1,61 @@
 #!/usr/bin/env python3
 """Find magic numbers in Python code (excluding already defined constants)."""
+
 import re
 import sys
-from pathlib import Path
 from collections import defaultdict
+from pathlib import Path
 
 # Known constants that should be ignored
 KNOWN_CONSTANTS = {
-    16, 6000, 10.0, 380, 230, 320, 240, 200, -110.0, 20.0, 360.0, 110.0, 60,
-    120.0, -110.0, 1.0, 170.0, 0.55, 0.92, 0.4, 12.0, 24.0, 20.0, 48.0, 6,
+    16,
+    6000,
+    10.0,
+    380,
+    230,
+    320,
+    240,
+    200,
+    -110.0,
+    20.0,
+    360.0,
+    110.0,
+    60,
+    120.0,
+    1.0,
+    170.0,
+    0.55,
+    0.92,
+    0.4,
+    12.0,
+    24.0,
+    48.0,
+    6,
     # Common innocent numbers
-    0, 1, 2, 3, 4, 5, 10, 100, -1,
+    0,
+    2,
+    3,
+    4,
+    5,
+    100,
+    -1,
 }
 
 # Patterns to ignore
 IGNORE_PATTERNS = [
-    r'line_number.*=.*\d+',  # Line numbers
-    r'range\(\d+\)',  # range() calls
-    r':\d+\]',  # Array slicing
-    r'\[\d+\]',  # Array indexing
+    r"line_number.*=.*\d+",  # Line numbers
+    r"range\(\d+\)",  # range() calls
+    r":\d+\]",  # Array slicing
+    r"\[\d+\]",  # Array indexing
     r'version.*=.*["\'][\d.]+["\']',  # Version strings
-    r'py3\d+',  # Python version tags
+    r"py3\d+",  # Python version tags
 ]
+
 
 def should_ignore_line(line: str) -> bool:
     """Check if line should be ignored."""
-    if any(re.search(pattern, line) for pattern in IGNORE_PATTERNS):
-        return True
-    # Ignore lines with only common numbers
-    return False
+    return any(re.search(pattern, line) for pattern in IGNORE_PATTERNS)
+
 
 def extract_numbers(line: str) -> list[tuple[str, str]]:
     """Extract numbers from a line with context."""
@@ -39,7 +66,7 @@ def extract_numbers(line: str) -> list[tuple[str, str]]:
     for match in re.finditer(pattern, line):
         num_str = match.group(1)
         try:
-            num = float(num_str) if '.' in num_str else int(num_str)
+            num = float(num_str) if "." in num_str else int(num_str)
             if num not in KNOWN_CONSTANTS:
                 # Get context (20 chars before and after)
                 start = max(0, match.start() - 20)
@@ -51,18 +78,19 @@ def extract_numbers(line: str) -> list[tuple[str, str]]:
 
     return matches
 
+
 def scan_file(file_path: Path) -> dict:
     """Scan a file for magic numbers."""
     results = defaultdict(list)
 
     try:
-        with open(file_path, 'r', encoding='utf-8') as f:
+        with open(file_path, "r", encoding="utf-8") as f:
             for line_num, line in enumerate(f, 1):
                 # Skip comments, docstrings, and imports
                 stripped = line.strip()
-                if stripped.startswith('#') or stripped.startswith('"""') or stripped.startswith("'''"):
+                if stripped.startswith(("#", '"""', "'''")):
                     continue
-                if 'import ' in stripped or 'from ' in stripped:
+                if "import " in stripped or "from " in stripped:
                     continue
                 if should_ignore_line(line):
                     continue
@@ -75,6 +103,7 @@ def scan_file(file_path: Path) -> dict:
         print(f"Error reading {file_path}: {e}", file=sys.stderr)
 
     return results
+
 
 def main():
     """Scan doro_app for magic numbers."""
@@ -104,9 +133,7 @@ def main():
 
     # Sort by frequency
     sorted_numbers = sorted(
-        all_numbers.items(),
-        key=lambda x: sum(len(occs) for _, occs in x[1]),
-        reverse=True
+        all_numbers.items(), key=lambda x: sum(len(occs) for _, occs in x[1]), reverse=True
     )
 
     print("=" * 80)
@@ -125,6 +152,7 @@ def main():
                 print(f"    L{line_num}: {context[:70]}")
             if len(occurrences) > 3:
                 print(f"    ... and {len(occurrences) - 3} more")
+
 
 if __name__ == "__main__":
     main()
