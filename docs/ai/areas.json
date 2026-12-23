@@ -142,6 +142,18 @@
     "purpose": "狀態資料、持久化與轉場；內建姿勢保存視覺偏好覆寫；姿勢素材匯入與單檔替換在保存綁定失敗時回復；刪除姿勢／移動／轉場先保存候選資料，失敗保留現況供重試；新增／編輯移動與轉場先保存再更新索引；修改移動姿勢釋放不再使用的專用標記；同起訖轉場依設定順序選擇，編輯／刪除維持與重載一致；姿勢／轉場刪除先持久保存清理意圖，重啟依現有設定恢復清理，未完成前阻擋同名重建／轉場匯入；外部切換走 StateService。"
   },
   {
+    "id": "cursor",
+    "name": "游標觀察",
+    "aliases": ["游標", "滑鼠互動"],
+    "scope": ["doro_app/core/cursor/*.py"],
+    "entries": [
+      "doro_app/core/cursor/watcher.py",
+      "doro_app/core/cursor/port.py"
+    ],
+    "tests": ["tests/core/test_cursor_watcher.py", "tests/ui/test_companion_app.py"],
+    "purpose": "唯讀取樣游標，依角色位置判斷遠近與左右，發出停留、搖動、閒置及返回事件。"
+  },
+  {
     "id": "movement",
     "name": "移動與走路",
     "aliases": [

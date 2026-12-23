@@ -125,9 +125,14 @@ def test_quiet_menu_gates_background_but_keeps_explicit_interaction(
         app._companion.tick(0.5)
         assert app.window.foot_position() == QtCore.QPoint(600, 750)
         real_state_service.add_state("manual_pose", "手動姿勢")
+        assert app._cursor_watcher._timer.isActive()
         for import_gif in [False, True]:
+            was_enabled = config.ui.cursor_attention
+
             # Drive the real menu callback and dialog save without a nested UI loop.
             def accept_preferences(dialog, import_gif=import_gif):
+                assert dialog.cursor_attention.isChecked() == config.ui.cursor_attention
+                dialog.cursor_attention.toggle()
                 if import_gif:
                     dialog._pending_gif = default_gif
                 else:
@@ -140,6 +145,9 @@ def test_quiet_menu_gates_background_but_keeps_explicit_interaction(
             with monkeypatch.context() as patch:
                 patch.setattr(CompanionDialog, "exec", accept_preferences)
                 callbacks.show_companion_settings()
+            assert app._cursor_watcher._timer.isActive() != was_enabled
+            restored = ConfigManager(tmp_path / "settings.ini")
+            assert restored.ui.cursor_attention != was_enabled
             assert real_state_service.get_current_state_key() == config.ui.companion_rest_state
             assert app.window.foot_position() == foot
             assert not app._movement.has_active_movement

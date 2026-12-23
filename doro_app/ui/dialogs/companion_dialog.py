@@ -83,6 +83,9 @@ class CompanionDialog(QtWidgets.QDialog):
         self.effects = QtWidgets.QCheckBox("小動作與摸摸愛心（安靜時也會偶爾伸展）")
         self.effects.setChecked(config.ui.companion_effects)
         form.addRow(self.effects)
+        self.cursor_attention = QtWidgets.QCheckBox("讓 Doro 注意你的游標")
+        self.cursor_attention.setChecked(config.ui.cursor_attention)
+        form.addRow(self.cursor_attention)
         self.rest_state = QtWidgets.QComboBox()
         for key in states.visible_state_keys():
             state = states.get_state(key)
@@ -232,6 +235,7 @@ class CompanionDialog(QtWidgets.QDialog):
         self._config.update_ui(
             companion_interval_seconds=self.interval.value(),
             companion_effects=self.effects.isChecked(),
+            cursor_attention=self.cursor_attention.isChecked(),
             companion_rest_state=key,
             companion_pose_keys=[
                 self.pose_list.item(i).data(QtCore.Qt.ItemDataRole.UserRole)

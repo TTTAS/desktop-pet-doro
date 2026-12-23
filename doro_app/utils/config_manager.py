@@ -294,6 +294,7 @@ class ConfigManager:
                 "companion_interval_seconds", current.companion_interval_seconds
             ),
             "companion_effects": kwargs.get("companion_effects", current.companion_effects),
+            "cursor_attention": kwargs.get("cursor_attention", current.cursor_attention),
             "sprite_foot_overrides": kwargs.get(
                 "sprite_foot_overrides", current.sprite_foot_overrides
             ),
@@ -452,6 +453,7 @@ class ConfigManager:
                 companion_home_y=home_y if 0 <= home_y <= 1 else None,
                 companion_interval_seconds=interval,
                 companion_effects=_safe_bool(self._settings.value("ui/companion_effects"), True),
+                cursor_attention=_safe_bool(self._settings.value("ui/cursor_attention"), True),
                 sprite_foot_overrides=_foot_overrides(
                     self._settings.value("ui/sprite_foot_overrides")
                 ),
@@ -576,6 +578,7 @@ class ConfigManager:
         self._settings.setValue("ui/companion_interval_seconds", ui.companion_interval_seconds)
         self._settings.remove("ui/companion_activity")
         self._settings.setValue("ui/companion_effects", ui.companion_effects)
+        self._settings.setValue("ui/cursor_attention", ui.cursor_attention)
         self._settings.setValue("ui/sprite_foot_overrides", json.dumps(ui.sprite_foot_overrides))
 
         # Save automation config
