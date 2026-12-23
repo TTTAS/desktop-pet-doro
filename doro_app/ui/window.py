@@ -77,6 +77,7 @@ class DoroWindow(QtWidgets.QWidget):
         self.resize(WINDOW_INITIAL_WIDTH, WINDOW_INITIAL_HEIGHT)
         self.setMinimumSize(WINDOW_MIN_WIDTH, WINDOW_MIN_HEIGHT)
         self.setAttribute(QtCore.Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setMouseTracking(True)
 
         flags = (
             QtCore.Qt.WindowType.FramelessWindowHint
@@ -277,7 +278,7 @@ class DoroWindow(QtWidgets.QWidget):
     def mouseMoveEvent(self, e: QtGui.QMouseEvent):
         if self._mouse_handler is None:
             return super().mouseMoveEvent(e)
-        if self._mouse_handler.handle_move(e):
+        if self._mouse_handler.handle_move(e, self.sprite_contact_rect()):
             e.accept()
         else:
             super().mouseMoveEvent(e)

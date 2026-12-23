@@ -12,7 +12,7 @@ from .constants import (
     BUBBLE_AUTO_HIDE_MS,
     CLICK_DRAG_THRESHOLD_PX,
 )
-from .core.action import ActionDispatcher
+from .core.action import Action, ActionDispatcher
 from .core.automation.foreground_tracker import ForegroundTracker
 from .core.automation.manager import AutomationManager
 from .core.chat.controller import ChatController
@@ -22,6 +22,8 @@ from .core.core_manager import CoreManager
 from .core.cursor import CursorWatcher, QtCursorPort
 from .core.idle_behavior_manager import IdleBehaviorManager
 from .core.movement.manager import MovementManager
+from .core.reaction import build_default_runner
+from .core.reaction.petting import PettingPhase
 from .core.state import StateService
 from .core.state.transition_player import TransitionPlayer
 from .ui.components.bubble_controller import BubbleConfig, BubbleController
@@ -205,6 +207,12 @@ class DoroApp:
         # ═════════════════════════════════════════════════════════════
 
         self.core_manager = CoreManager(
+            reaction_runner=build_default_runner(
+                request_state=self._state_service.request_state,
+                speak=self._chat_orchestrator.speak_line,
+                schedule=self._dispatcher_schedule,
+                current_key=self._state_service.get_current_state_key,
+            ),
             state_service=self._state_service,
             chat_controller=self._chat_controller,
             chat_orchestrator=self._chat_orchestrator,
@@ -231,6 +239,7 @@ class DoroApp:
         # Must run after StateService.initialize so it can register through
         # the same channels and pick up any user-bound GIF from actions.json.
         self._action_service.bootstrap()
+        self._connect_petting()
 
         # Use ConfigManager for type-safe config access
         saved_state_key = self._config_manager.app.current_state
@@ -334,6 +343,7 @@ class DoroApp:
 
     def _on_chat_operation_started(self):
         """Translate chat operation started domain event to UI busy cursor."""
+        self._mouse_handler.finish_petting()
         self.window.set_busy_cursor(True)
         self._idle_behavior.interrupt()
         self._companion.interrupt()
@@ -668,6 +678,44 @@ class DoroApp:
         )
         return manager
 
+    def _connect_petting(self) -> None:
+        states = self._state_service
+        keys = {}
+        for slot, label in (("petted", "被摸頭"), ("petted_happy", "摸得很開心")):
+            # Reuse registered reaction slots. A pre-existing custom pose
+            # with the same name must stay editable and visible to its owner.
+            key = slot
+            while states.has_state(key) and not states.is_state_protected(key):
+                key = f"interaction_{key}"
+            if not states.has_state(key):
+                states.ensure_action_state(key, label)
+            keys[slot] = key
+        self._state_controller.transient_states.update(keys.values())
+        self._petting = PettingPhase(
+            self.core_manager.reaction_runner.director,
+            keys=keys,
+            quiet=lambda: self._companion.quiet,
+            expression=self.window.play_expression,
+            clear_line=self._clear_petting_line,
+            lines=getattr(self._config_manager, "reaction_lines", None),
+        )
+        self._mouse_handler.petting_started.connect(self._start_petting)
+        self._mouse_handler.petting_happy.connect(self._petting.happier)
+        self._mouse_handler.petting_finished.connect(self._petting.finish)
+
+    def _clear_petting_line(self, text: str) -> None:
+        if self._bubble_controller.text == text:
+            self._bubble_controller.clear_text()
+
+    def _start_petting(self) -> None:
+        # Never enqueue a stale gesture behind a walk or an explicit action.
+        if not self._action_dispatcher.is_idle or self._movement.has_active_movement:
+            return
+        if self._state_service.is_transitioning() or self._chat_orchestrator.is_inflight:
+            return
+        self._sprite_controller.end_pet_click_animation()
+        self._action_dispatcher.dispatch(Action(kind="petting", phases=[self._petting]))
+
     def _on_doro_clicked(self) -> None:
         """A click on the pet plays its optional gesture, even if chat is busy."""
         from .core.action.repository import PET_CLICK_ACTION_KEY
@@ -680,6 +728,7 @@ class DoroApp:
         self._click_action_controller.trigger_random_action()
 
     def _interrupt_background_companionship(self) -> None:
+        self._mouse_handler.finish_petting()
         self._idle_behavior.interrupt()
         self._companion.interrupt()
         self.window.clear_expression()
