@@ -19,6 +19,7 @@ from .core.chat.controller import ChatController
 from .core.chat.orchestrator import ChatOrchestrator
 from .core.companion import CompanionController
 from .core.core_manager import CoreManager
+from .core.cursor import CursorWatcher, QtCursorPort
 from .core.idle_behavior_manager import IdleBehaviorManager
 from .core.movement.manager import MovementManager
 from .core.reaction import build_default_runner
@@ -261,6 +262,8 @@ class DoroApp:
         )
         self._chat_orchestrator.set_presence(self._presence)
         self._presence.set_quiet(self._companion.quiet)
+        self._cursor_watcher = CursorWatcher(self.window, QtCursorPort())
+        self._cursor_watcher.set_enabled(self._config_manager.ui.cursor_attention)
 
         # Quit-time teardown: stop the pynput listener thread, the
         # a11y UIA worker pool, and the foreground-window poller before
@@ -431,7 +434,7 @@ class DoroApp:
             chat_ui=chat_ui,
             companion=self._companion,
             on_interaction=self._interrupt_background_companionship,
-            on_settings_changed=self._idle_behavior.reset,
+            on_settings_changed=self._on_companion_settings_changed,
         )
         self.window.context_menu_requested.connect(context_menu_ctrl.show)
         # prevent GC of controller while window is alive
@@ -476,6 +479,10 @@ class DoroApp:
                 auto_hide_ms=BUBBLE_AUTO_HIDE_MS,
             )
         )
+
+    def _on_companion_settings_changed(self) -> None:
+        self._idle_behavior.reset()
+        self._cursor_watcher.set_enabled(self._config_manager.ui.cursor_attention)
 
     def _on_companion_mode_changed(self, quiet: bool) -> None:
         self._presence.set_quiet(quiet)
@@ -777,6 +784,7 @@ class DoroApp:
         logger = _gl(__name__)
         # (subsystem, attribute-on-self, method-name-on-subsystem)
         shutters = [
+            ("cursor_watcher", "_cursor_watcher", "stop"),
             ("floating_chat", "_chat_ui", "shutdown"),
             ("automation", "_automation", "shutdown"),
             ("a11y", "_a11y", "shutdown"),
