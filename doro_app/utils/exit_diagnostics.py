@@ -30,7 +30,9 @@ from pathlib import Path
 
 from PySide6 import QtCore, QtWidgets
 
-DEFAULT_LOG_PATH = Path.home() / ".doro" / "exit_diagnostics.log"
+from .paths import DORO_DIR, SANDBOX_DIR
+
+DEFAULT_LOG_PATH = DORO_DIR / "exit_diagnostics.log"
 
 _WM_DESTROY = 0x0002
 _WM_CLOSE = 0x0010
@@ -104,6 +106,9 @@ class ExitDiagnostics(QtCore.QObject):
     def _at_exit(self) -> None:
         faulthandler.cancel_dump_traceback_later()
         self.log("Python interpreter exiting (atexit)", console=False)
+        if SANDBOX_DIR is not None:
+            faulthandler.disable()
+            self._crash_file.close()
 
     def _stack(self) -> str:
         return "".join(traceback.format_stack()[:-2]).rstrip()

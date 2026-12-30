@@ -18,9 +18,10 @@
       "doro_app/bootstrap.py"
     ],
     "tests": [
-      "tests/test_smoke.py"
+      "tests/test_smoke.py",
+      "tests/test_sandbox.py"
     ],
-    "purpose": "啟動檢查、建立服務、接線與關閉。"
+    "purpose": "啟動檢查、建立服務、接線與關閉。用 `--sandbox` 或 `DORO_SANDBOX=1` 隔離設定、記錄和素材，正常退出時清除，設 `DORO_SANDBOX_KEEP=1` 可保留。"
   },
   {
     "id": "chat",

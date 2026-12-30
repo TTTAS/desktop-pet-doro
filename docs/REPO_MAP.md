@@ -9,7 +9,7 @@
 
 | 功能 / focus | 職責 | 先讀入口 | 測試 |
 | --- | --- | --- | --- |
-| 啟動與組裝 / `startup` | 啟動檢查、建立服務、接線與關閉。 | [doro.py](../doro.py)<br>[cli.py](../doro_app/cli.py)<br>[app.py](../doro_app/app.py)<br>[bootstrap.py](../doro_app/bootstrap.py) | [tests/test_smoke.py](../tests/test_smoke.py) |
+| 啟動與組裝 / `startup` | 啟動檢查、建立服務、接線與關閉。用 `--sandbox` 或 `DORO_SANDBOX=1` 隔離設定、記錄和素材，正常退出時清除，設 `DORO_SANDBOX_KEEP=1` 可保留。 | [doro.py](../doro.py)<br>[cli.py](../doro_app/cli.py)<br>[app.py](../doro_app/app.py)<br>[bootstrap.py](../doro_app/bootstrap.py) | [tests/test_smoke.py](../tests/test_smoke.py)<br>[tests/test_sandbox.py](../tests/test_sandbox.py) |
 | 聊天與角色回覆 / `chat` | 聊天流程、歷史、設定及模型回覆；清除歷史會淘汰聊天、網頁與分頁陪伴舊回覆，也阻擋走路後的舊台詞；頁面回答僅允許角色表現。 | [orchestrator.py](../doro_app/core/chat/orchestrator.py)<br>[controller.py](../doro_app/core/chat/controller.py)<br>[chat_reply.py](../doro_app/core/chat/chat_reply.py) | [tests/core/chat](../tests/core/chat) |
 | 模型呼叫與結構化回覆 / `llm` | HTTP 呼叫、人設＋任務說明＋回覆格式組合、JSON schema／文字模式偵測、驗證重問與繁體轉換。 | [structured.py](../doro_app/core/llm/structured.py)<br>[replies.py](../doro_app/core/llm/replies.py)<br>[transport.py](../doro_app/core/llm/transport.py) | [tests/core/llm](../tests/core/llm) |
 | 指令上網 / `web` | 專屬執行緒讀頁、搜尋查證與經確認的網站操作；清除對話可取消排隊工作，執行中查證在搜尋／讀頁／模型整理之間合作取消；回覆帶請求 ID 以排除過期結果。 | [runtime.py](../doro_app/core/web/runtime.py)<br>[operator.py](../doro_app/core/web/operator.py)<br>[verify.py](../doro_app/core/web/verify.py)<br>[session.py](../doro_app/core/web/session.py) | [tests/core/web](../tests/core/web)<br>[tests/browser](../tests/browser) |

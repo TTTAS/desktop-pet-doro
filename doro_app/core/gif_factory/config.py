@@ -8,10 +8,13 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-CONFIG_PATH = Path.home() / ".gif_factory.json"
+from ...utils.paths import SANDBOX_DIR
+
+_HOME = SANDBOX_DIR or Path.home()
+CONFIG_PATH = _HOME / ".gif_factory.json"
 
 DEFAULTS: dict = {
-    "output_dir": str(Path.home()),
+    "output_dir": str(_HOME),
     "fmt": "webp",
     "resize": True,  # 是否縮小輸出
     "output_size": 200,  # 縮小後的長邊像素

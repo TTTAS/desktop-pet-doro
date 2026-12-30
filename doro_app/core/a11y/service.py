@@ -36,6 +36,7 @@ from ...constants import (
 )
 from ...utils.config_manager import ConfigManager
 from ...utils.logger import get_logger
+from ...utils.paths import DORO_DIR
 from ..automation import window_class
 from .filters import filter_elements, is_blacklisted
 from .port import A11yBackendPort
@@ -47,7 +48,7 @@ HandleProvider = Callable[[], int | None]
 ClassProvider = Callable[[int], str | None]
 
 _TREE_HEADER = "[前景視窗元件樹]"
-_AUDIT_PATH = Path.home() / ".doro" / "share_audit.log"
+_AUDIT_PATH = DORO_DIR / "share_audit.log"
 
 
 class A11yService:

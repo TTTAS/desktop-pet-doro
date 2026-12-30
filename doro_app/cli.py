@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 
 
@@ -60,6 +61,11 @@ def run_chat_test(message: str | None) -> int:
 def main():
     parser = argparse.ArgumentParser(description="Run the Doro desktop companion.")
     parser.add_argument(
+        "--sandbox",
+        action="store_true",
+        help="Use temporary settings, logs and resources (DORO_SANDBOX_KEEP=1 keeps them).",
+    )
+    parser.add_argument(
         "--not-topmost",
         action="store_true",
         help="Do not keep the window always on top.",
@@ -77,6 +83,16 @@ def main():
         help="(internal) Flag indicating the app was relaunched",
     )
     args = parser.parse_args()
+
+    # Set the mode before either entry point imports modules that cache paths.
+    if args.sandbox:
+        os.environ["DORO_SANDBOX"] = "1"
+    if os.environ.get("DORO_SANDBOX") == "1":
+        from .utils.paths import SANDBOX_DIR
+
+        if SANDBOX_DIR is None:
+            parser.error("沙盒啟動前已載入一般路徑，請以新程序執行 Doro。")
+        print(f"Doro sandbox: {SANDBOX_DIR}", flush=True)
 
     if args.test_chat is not None:
         sys.exit(run_chat_test(args.test_chat))
