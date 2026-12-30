@@ -63,6 +63,22 @@ class RepoMapTests(unittest.TestCase):
         self.assertLess(text.index("## doro_app/alpha.py"), text.index("## doro.py"))
         self.assertIn("tests/test_alpha.py", text)
 
+    def test_scan_keeps_nested_declarations_local_to_each_file(self):
+        self.write(
+            "doro_app/alpha.py",
+            "class Alpha:\n    class Inner:\n        async def run(self) -> int: return 1\n",
+        )
+        files, _ = self.data()
+        self.assertEqual(
+            files["doro_app/alpha.py"]["symbols"],
+            [
+                ("Alpha", 1, "class Alpha"),
+                ("Alpha.Inner", 2, "class Alpha.Inner"),
+                ("Alpha.Inner.run", 3, "Alpha.Inner.run(self) -> int"),
+            ],
+        )
+        self.assertEqual(files["doro_app/beta.py"]["symbols"], [("helper", 1, "helper()")])
+
     def test_alias_windows_path_and_budget(self):
         files, areas = self.data()
         for query in ("範例", "doro_app\\alpha.py", "Alpha"):
