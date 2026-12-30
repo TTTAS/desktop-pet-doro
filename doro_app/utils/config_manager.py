@@ -48,6 +48,7 @@ from .config_defaults import (
     DEFAULT_WEB_OPERATION_ENABLED,
 )
 from .config_schema import AppConfig, AutomationConfig, ChatConfig, DoroConfig, UIConfig, WebConfig
+from .paths import SANDBOX_DIR
 
 logger = get_logger(__name__)
 
@@ -181,6 +182,8 @@ class ConfigManager:
         # Lazy import to avoid requiring PySide6 at module load time
         from PySide6 import QtCore
 
+        if settings_path is None and SANDBOX_DIR is not None:
+            settings_path = SANDBOX_DIR / "doro.ini"
         if settings_path:
             self._settings = QtCore.QSettings(str(settings_path), QtCore.QSettings.Format.IniFormat)
         else:

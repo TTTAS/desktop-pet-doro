@@ -19,7 +19,7 @@ from ...constants import (
     BUBBLE_REPLY_HIDE_MS,
 )
 from ...utils.logger import get_logger
-from ...utils.paths import NETWORK_FAIL_MESSAGES_PATH
+from ...utils.paths import DORO_DIR, NETWORK_FAIL_MESSAGES_PATH, SANDBOX_DIR
 from ..llm import (
     LlmTarget,
     ask_structured,
@@ -340,10 +340,12 @@ class ChatOrchestrator(QtCore.QObject):
     @staticmethod
     def _default_web_profile_dir() -> Path:
         """doro 專屬瀏覽器設定檔位置（登入狀態留這，跟你平常的 Chrome 分開）。"""
+        if SANDBOX_DIR is not None:
+            return DORO_DIR / "web_profile"
         base = QtCore.QStandardPaths.writableLocation(
             QtCore.QStandardPaths.StandardLocation.AppDataLocation
         )
-        root = Path(base) if base else (Path.home() / ".doro")
+        root = Path(base) if base else DORO_DIR
         return root / "web_profile"
 
     def shutdown_web(self) -> None:

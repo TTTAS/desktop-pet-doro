@@ -1,8 +1,11 @@
 """Centralized logging configuration for Doro application."""
 
+import atexit
 import logging
 import sys
 from pathlib import Path
+
+from .paths import DORO_DIR, SANDBOX_DIR
 
 
 def setup_logger(
@@ -38,12 +41,13 @@ def setup_logger(
 
     # File handler
     if log_file is None:
-        log_dir = Path.home() / ".doro"
-        log_dir.mkdir(parents=True, exist_ok=True)
-        log_file = log_dir / "doro.log"
+        DORO_DIR.mkdir(parents=True, exist_ok=True)
+        log_file = DORO_DIR / "doro.log"
 
     try:
         file_handler = logging.FileHandler(log_file, encoding="utf-8")
+        if SANDBOX_DIR is not None:
+            atexit.register(file_handler.close)
         file_handler.setLevel(level)
         file_handler.setFormatter(formatter)
         logger.addHandler(file_handler)

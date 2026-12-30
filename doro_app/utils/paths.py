@@ -2,11 +2,30 @@
 
 from __future__ import annotations
 
+import atexit
+import os
+import shutil
+import tempfile
 from pathlib import Path
+
+
+def _prepare_sandbox(resources: Path) -> Path | None:
+    if os.environ.get("DORO_SANDBOX") != "1":
+        return None
+
+    root = Path(tempfile.mkdtemp(prefix="doro-sandbox-")).resolve()
+    # Register first so log handles close before removal, including on Windows.
+    if os.environ.get("DORO_SANDBOX_KEEP") != "1":
+        atexit.register(shutil.rmtree, root)
+    shutil.copytree(resources, root / "res")
+    return root
+
 
 PACKAGE_ROOT = Path(__file__).resolve().parent
 PROJECT_ROOT = PACKAGE_ROOT.parent
-RESOURCES_DIR = PROJECT_ROOT / "res"
+SANDBOX_DIR = _prepare_sandbox(PROJECT_ROOT / "res")
+DORO_DIR = (SANDBOX_DIR or Path.home()) / ".doro"
+RESOURCES_DIR = (SANDBOX_DIR or PROJECT_ROOT) / "res"
 DRAG_DIR = RESOURCES_DIR / "drag"
 ACTION_DIR = RESOURCES_DIR / "ACTION"
 ACTION_MOVE_DIR = ACTION_DIR / "MOVE"
