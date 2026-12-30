@@ -16,11 +16,14 @@
 
 ## 安裝與執行
 
-需要 Python 3.10 以上。
+**Windows**：不用先裝 Python，雙擊 `run_doro.bat` 即可。第一次執行需要網路，會：
 
-**Windows**：雙擊 `run_doro.bat`。第一次會自動建立虛擬環境並安裝全部功能，需要幾分鐘。
+1. 從 python.org 下載 Python 3.10.11（約 28 MB），確認有 Python Software Foundation 的數位簽章後，安裝到專案內的 `.python310` 資料夾（不需系統管理員、不改 PATH；「應用程式與功能」會多一筆 Python 3.10.11）。
+2. 用它建立虛擬環境 `.venv` 並安裝全部功能，需要幾分鐘。
 
-**其他平台／手動安裝**：
+之後再執行就會直接啟動。想全部重來，刪掉 `.python310` 和 `.venv` 兩個資料夾再雙擊即可。
+
+**其他平台／手動安裝**需要 Python 3.10 以上：
 
 ```bash
 git clone https://github.com/TTTAS/doro-exp-.git
