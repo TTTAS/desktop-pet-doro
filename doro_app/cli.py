@@ -81,7 +81,7 @@ def main():
     if args.test_chat is not None:
         sys.exit(run_chat_test(args.test_chat))
 
-    from .preflight import preflight_check
+    from .preflight import preflight_check, unavailable_platform_features
 
     errors, warnings = preflight_check()
     for w in warnings:
@@ -97,8 +97,13 @@ def main():
 
     from .app import DoroApp
     from .bootstrap import BootstrapError, bootstrap_environment
+    from .utils.logger import get_logger
 
     qt_app = QtWidgets.QApplication(sys.argv)
+    missing = unavailable_platform_features(qt_app.platformName())
+    if missing:
+        get_logger().warning("這次無法使用的功能：%s", "、".join(missing))
+
     try:
         deps = bootstrap_environment()
         doro_app = DoroApp(not_topmost=args.not_topmost, deps=deps)

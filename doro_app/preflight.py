@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import os
 import re
 import sys
@@ -10,6 +11,22 @@ from importlib.metadata import version as pkg_version
 
 _MIN_PYTHON = (3, 10)
 _MIN_PYSIDE6 = "6.5.0"
+_HEADLESS_PLATFORMS = {"offscreen", "minimal"}
+
+
+def unavailable_platform_features(qt_platform: str) -> list[str]:
+    """List platform limitations without loading optional input backends."""
+    missing = []
+    if qt_platform in _HEADLESS_PLATFORMS:
+        missing.extend(["在真實螢幕上顯示 Doro", "追蹤系統游標"])
+
+    # Both reading controls and clicking them rely on Windows UI Automation.
+    has_uia = sys.platform == "win32" and importlib.util.find_spec("uiautomation") is not None
+    if not has_uia or importlib.util.find_spec("pynput") is None:
+        missing.append("自動點擊滑鼠")
+    if not has_uia:
+        missing.append("讀取前景視窗中的按鈕和其他元件")
+    return missing
 
 
 def _parse_version(v: str) -> tuple[int, ...]:
@@ -65,8 +82,6 @@ def preflight_check() -> tuple[list[str], list[str]]:
         os.environ.get("DORO_A11Y", "").strip().lower() in ("1", "true", "yes", "on")
         and sys.platform == "win32"
     ):
-        import importlib.util
-
         if importlib.util.find_spec("uiautomation") is None:
             warnings.append(
                 "DORO_A11Y 已設為 true 但 uiautomation 未安裝；無障礙樹讀取將回傳空白 — "
@@ -76,14 +91,15 @@ def preflight_check() -> tuple[list[str], list[str]]:
     # Asset factory: AI background removal is an optional, large extra. When the
     # factory itself is installed but rembg is not, say so at startup instead of
     # only when the user first picks AI removal.
-    import importlib.util
-
     if importlib.util.find_spec("cv2") is not None and importlib.util.find_spec("rembg") is None:
         warnings.append(
             '素材工廠的 AI 去背未安裝（仍可用顏色去背）— python -m pip install -e ".[factory-ai]"'
         )
 
-    if sys.platform.startswith("linux"):
+    if (
+        sys.platform.startswith("linux")
+        and os.environ.get("QT_QPA_PLATFORM") not in _HEADLESS_PLATFORMS
+    ):
         if not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
             errors.append("找不到顯示伺服器（$DISPLAY / $WAYLAND_DISPLAY 未設定）")
 
